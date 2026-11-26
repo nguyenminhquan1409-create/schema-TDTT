@@ -1243,14 +1243,14 @@
   <script>
     // ================= CẤU HÌNH FIREBASE (ĐỂ TRỐNG - ĐIỀN THÔNG TIN CỦA BẠN VÀO ĐÂY) =================
     const firebaseConfig = {
-    apiKey: "AIzaSyCXOkedrQlH6vpLI_wYMzTvV5fsbrlWhWU",
-  authDomain: "tkdtrungan-41f63.firebaseapp.com",
-  databaseURL: "https://tkdtrungan-41f63-default-rtdb.asia-southeast1.firebasedatabase.app",
-  projectId: "tkdtrungan-41f63",
-  storageBucket: "tkdtrungan-41f63.firebasestorage.app",
-  messagingSenderId: "59952016876",
-  appId: "1:59952016876:web:4716bd2eb1bde2d6b624c9",
-  measurementId: "G-ZHLQT8FD5H"
+      apiKey: "",
+      authDomain: "",
+      databaseURL: "",
+      projectId: "",
+      storageBucket: "",
+      messagingSenderId: "",
+      appId: "",
+      measurementId: ""
     };
 
     const DB_BASE_URL = (firebaseConfig.databaseURL || '').trim().replace(/\/$/, '');
@@ -1529,6 +1529,7 @@
     }
 
     function saveToLocalCache(ts) {
+      if (typeof window.__nmqIsAdminInspecting === 'function' && window.__nmqIsAdminInspecting()) return;
       try {
         localStorage.setItem(LOCAL_CACHE_DATA_KEY, JSON.stringify(categories));
         if (ts) localStorage.setItem(LOCAL_CACHE_TIME_KEY, String(ts));
@@ -2111,8 +2112,31 @@
         return;
       }
 
+      const isAdminInspecting = Boolean(typeof window.__nmqIsAdminInspecting === 'function' && window.__nmqIsAdminInspecting());
       const icon = document.getElementById('refreshIcon');
       if (icon) icon.classList.add('animate-spin');
+
+      if (isAdminInspecting) {
+        categoriesRef.once('value').then(catSnap => {
+          const rawVal = catSnap.val();
+          if (rawVal) {
+            const parsed = normalizeCategoriesData(rawVal);
+            if (parsed) {
+              isRemoteUpdating = true;
+              categories = parsed;
+              activeCategoryId = categories[0]?.id || 1;
+              syncUIFromActiveCategory();
+              if (isSummaryView) renderSummaryView();
+              isRemoteUpdating = false;
+            }
+          }
+          attachGranularRealtimeListeners();
+          if (showNotification) showToast('Đã tải trực tiếp dữ liệu giải đấu ở chế độ Chỉ Xem!');
+        }).finally(() => {
+          if (icon) setTimeout(() => icon.classList.remove('animate-spin'), 300);
+        });
+        return;
+      }
 
       lastModifiedRef.once('value').then(tsSnap => {
         const serverTs = tsSnap.val();
@@ -10978,10 +11002,12 @@
   function refreshWorkspaceTabsUI(pulseBracketTab = false) {
     const current = getActiveCategory();
     const editable = canEditCategory(current);
+    const isAdminInspecting = Boolean(typeof window.__nmqIsAdminInspecting === 'function' && window.__nmqIsAdminInspecting());
+    const canViewSetup = editable || isAdminInspecting;
     const hasDrawn = Boolean(current && current.isBracketVisible);
 
-    // Đảm bảo nếu không có quyền sửa (Viewer) thì không được ở Tab Setup
-    if (!editable && activeWorkspaceTab === 'setup') {
+    // Đảm bảo nếu không có quyền sửa (Viewer thường) thì không được ở Tab Setup
+    if (!canViewSetup && activeWorkspaceTab === 'setup') {
       activeWorkspaceTab = 'bracket';
     }
     // Nếu đang ở Tab Bracket nhưng nội dung chưa bốc thăm & user có quyền sửa -> đưa về Tab Setup
@@ -10997,10 +11023,14 @@
       wsTabSetupCountBadge.textContent = `${enteredCount} ${current?.compType === 'team' ? 'đội' : (current?.compType && current.compType !== 'single' ? 'cặp' : 'VĐV')}`;
     }
 
-    // Ẩn/hiện Tab 1 (chỉ cho Admin / Thư ký / Phòng Dùng Thử)
+    // Ẩn/hiện Tab 1 (cho tài khoản có quyền sửa HOẶC Admin đang giám sát chỉ xem)
     if (wsTabSetupBtn) {
-      wsTabSetupBtn.classList.toggle('hidden', !editable);
-      wsTabSetupBtn.classList.toggle('flex', editable);
+      wsTabSetupBtn.classList.toggle('hidden', !canViewSetup);
+      wsTabSetupBtn.classList.toggle('flex', canViewSetup);
+      const labelSpan = wsTabSetupBtn.querySelector('span:first-child');
+      if (labelSpan) {
+        labelSpan.textContent = isAdminInspecting ? '📋 Danh Sách VĐV (Chỉ xem)' : '📋 Thông Tin VĐV & Thiết Lập';
+      }
     }
 
     // Ẩn/hiện Tab 2 (với người có quyền sửa: chỉ hiện khi đã bốc thăm / điền số thăm / xếp bảng; với Viewer: luôn hiện)
@@ -11104,8 +11134,9 @@
   function setWorkspaceTab(tabName) {
     const current = getActiveCategory();
     const editable = canEditCategory(current);
+    const isAdminInspecting = Boolean(typeof window.__nmqIsAdminInspecting === 'function' && window.__nmqIsAdminInspecting());
 
-    if (tabName === 'setup' && !editable) return;
+    if (tabName === 'setup' && !editable && !isAdminInspecting) return;
     if (tabName === 'bracket' && editable && !current?.isBracketVisible) {
       showToast('Hãy bấm Bốc thăm hoặc điền số thăm trước để mở tab Sơ đồ / Bảng đấu!', 'error');
       return;
@@ -11131,6 +11162,11 @@
   wsTabSetupBtn?.addEventListener('click', () => setWorkspaceTab('setup'));
   wsTabBracketBtn?.addEventListener('click', () => setWorkspaceTab('bracket'));
   wsTabSummaryBtn?.addEventListener('click', () => setWorkspaceTab('summary'));
+  window.__nmqWorkspaceTabBridge = {
+    getActiveTab: () => activeWorkspaceTab,
+    setActiveTab: (t) => setWorkspaceTab(t),
+    refreshTabs: (p) => refreshWorkspaceTabsUI(p)
+  };
 
   // Đồng bộ nút "Tổng Hợp Toàn Đoàn" ở Top Bar & nút "Quay Lại Sơ Đồ" trong trang Tổng hợp
   const oldToggleSumBtn = document.getElementById('toggleSummaryViewBtn');
@@ -11856,6 +11892,7 @@
     ].forEach(id => document.getElementById(id)?.classList.add('hidden'));
 
     switchWorkspaceToOwner(ACTIVE_WORKSPACE_OWNER, { isViewerLink: true });
+    window.dispatchEvent(new CustomEvent('nmq-auth-changed', { detail: { user: 'viewer', role: 'viewer' } }));
     showToast(reason || '🔒 Phiên đăng nhập đã hết hiệu lực hoặc bị quản trị viên thu hồi!', 'error');
   }
 
@@ -12175,6 +12212,7 @@
     attachAccountsRealtimeListener();
     switchWorkspaceToOwner(rawUsername, { isViewerLink: false });
 
+    window.dispatchEvent(new CustomEvent('nmq-auth-changed', { detail: { user: rawUsername, role: account.role } }));
     showToast(`Đăng nhập thành công: ${account.displayName || rawUsername}! Dữ liệu giải đấu của bạn được lưu độc lập.`);
   }
 
@@ -12194,6 +12232,7 @@
     const urlParams = new URLSearchParams(window.location.search);
     const ownerFromUrl = sanitizeAccountKey(urlParams.get('owner') || '') || ACTIVE_WORKSPACE_OWNER || 'admin';
     switchWorkspaceToOwner(ownerFromUrl, { isViewerLink: true });
+    window.dispatchEvent(new CustomEvent('nmq-auth-changed', { detail: { user: 'viewer', role: 'viewer' } }));
     showToast('Đã chuyển sang Chế độ Xem Trực Tiếp!');
   }
 
@@ -12206,6 +12245,7 @@
       sessionStorage.removeItem(AUTH_USER_SESSION_KEY);
       sessionStorage.removeItem(AUTH_PASS_SESSION_KEY);
       sessionStorage.removeItem(AUTH_VER_SESSION_KEY);
+      window.dispatchEvent(new CustomEvent('nmq-auth-changed', { detail: { user: 'viewer', role: 'trial' } }));
       applyLogoToUI(null);
       setTimeout(() => {
         applyRolePermissionsUI();
@@ -13346,6 +13386,7 @@
         attachAccountsRealtimeListener();
         switchWorkspaceToOwner(savedUser, { isViewerLink: false });
         updateConnectionStatusDot();
+        setTimeout(() => window.dispatchEvent(new CustomEvent('nmq-auth-changed', { detail: { user: savedUser, role: acc.role } })), 150);
         return;
       } else {
         currentAuthUser = 'viewer';
@@ -13360,6 +13401,25 @@
     updateConnectionStatusDot();
     setTimeout(() => openV3LoginPortal(), 180);
   })();
+
+  window.__nmqV3Bridge = {
+    ACCOUNTS_FB_PATH,
+    DEFAULT_ACCOUNTS,
+    AUTH_PASS_SESSION_KEY,
+    AUTH_VER_SESSION_KEY,
+    getAccounts: () => systemAccounts,
+    setAccounts: (next) => { systemAccounts = next; },
+    getCurrentAuthUser: () => currentAuthUser,
+    isAdminLoggedIn: () => currentAuthUser !== 'viewer' && !isInTrialRoomMode() && systemAccounts[currentAuthUser]?.role === 'admin',
+    sanitizeAccountKey,
+    saveAccountsLocal,
+    saveAccountsToServerAndLocal,
+    isInTrialRoomMode,
+    getActiveTrialRoomInfo,
+    switchWorkspaceToOwner,
+    updateConnectionStatusDot,
+    attachAccountsRealtimeListener
+  };
 })();
 
   
@@ -14842,6 +14902,1226 @@
   if (typeof renderParticipantsList === 'function') {
     renderParticipantsList();
   }
+})();
+
+  
+
+// =========================================================================
+// BẢN NÂNG CẤP V10:
+// 1. THEO DÕI TRẠNG THÁI ONLINE REALTIME CỦA TỪNG TÀI KHOẢN GIÁO VIÊN (FIREBASE + ĐA TAB CỤC BỘ)
+// 2. ADMIN XEM NGAY TÀI KHOẢN ĐƯỢC CẤP ĐANG LÀM GIẢI GÌ (TÊN GIẢI, NỘI DUNG, SỐ VĐV, SỐ TRẬN)
+// 3. CHẾ ĐỘ GIÁM SÁT CHỈ XEM (READ-ONLY): ADMIN VÀO XEM TRỰC TIẾP GIẢI CỦA GV NHƯNG TUYỆT ĐỐI KHÔNG CAN THIỆP SỐ LIỆU
+// =========================================================================
+(function applyV10AdminOnlineMonitorAndReadOnlyInspect() {
+  const bridge = window.__nmqV3Bridge;
+  if (!bridge) return;
+
+  const PRESENCE_FB_PATH = 'nmq_sports_v3/presence';
+  const LOCAL_PRESENCE_KEY = 'nmq_sports_v3_presence_local_v1';
+  const TAB_SID_KEY = 'nmq_v10_tab_session_id';
+  const ONLINE_TTL_MS = 65000;
+
+  let tabSessionId = sessionStorage.getItem(TAB_SID_KEY);
+  if (!tabSessionId) {
+    tabSessionId = `s_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+    sessionStorage.setItem(TAB_SID_KEY, tabSessionId);
+  }
+
+  let adminInspectingOwner = null; // null | '<teacherUsername>'
+  let presenceDataMap = {};        // Merged Firebase + Local presence map
+  let teacherSummariesMap = {};    // { [username]: { tournamentName, categoriesCount, entrantsCount, finishedMatchesCount, lastModified, hasData } }
+  let teacherModalFilter = 'all';  // 'all' | 'online'
+  let myPresenceOwner = null;
+  let myPresenceHeartbeatId = null;
+  let myLocalHeartbeatId = null;
+  let adminPresenceListenerAttached = false;
+  let presenceRefreshTickId = null;
+  let pendingPresenceUpdateTimer = null;
+  let connectedAtTimestamp = Date.now();
+
+  function isAdminInspectingTeacher() {
+    return Boolean(bridge.isAdminLoggedIn() && adminInspectingOwner && adminInspectingOwner !== 'admin');
+  }
+
+  window.__nmqIsAdminInspecting = isAdminInspectingTeacher;
+  window.__nmqGetAdminInspectOwner = () => adminInspectingOwner;
+
+  // -----------------------------------------------------------------------
+  // 1. CSS CHO CHẾ ĐỘ GIÁM SÁT CHỈ XEM & MODAL GIÁM SÁT ONLINE
+  // -----------------------------------------------------------------------
+  const v10Style = document.createElement('style');
+  v10Style.textContent = `
+    /* Thanh thông báo chế độ Giám sát Chỉ Xem của Admin */
+    #adminInspectBanner {
+      background:
+        radial-gradient(circle at 12% 50%, rgba(29, 218, 248, 0.20) 0%, transparent 45%),
+        radial-gradient(circle at 88% 50%, rgba(254, 99, 17, 0.22) 0%, transparent 45%),
+        linear-gradient(90deg, #061b29 0%, #0d253d 48%, #2b140c 100%);
+      border-bottom: 2px solid transparent;
+      border-image: linear-gradient(90deg, #1ddaf8 0%, #38bdf8 40%, #f59e0b 75%, #fe6311 100%) 1;
+    }
+
+    /* Khi Admin đang xem giải của GV ở Tab 1: khóa toàn bộ nút chỉnh sửa & chỉ cho phép đọc */
+    #leftSidebar.nmq-admin-inspect-readonly #openExcelModalBtn,
+    #leftSidebar.nmq-admin-inspect-readonly #fillSampleBtn,
+    #leftSidebar.nmq-admin-inspect-readonly #drawBtn,
+    #leftSidebar.nmq-admin-inspect-readonly #drawAllCategoriesBtn {
+      display: none !important;
+    }
+    #leftSidebar.nmq-admin-inspect-readonly #logoContainer {
+      cursor: default !important;
+      pointer-events: none !important;
+    }
+    #leftSidebar.nmq-admin-inspect-readonly input,
+    #leftSidebar.nmq-admin-inspect-readonly select,
+    #leftSidebar.nmq-admin-inspect-readonly textarea {
+      opacity: 0.92;
+      cursor: default !important;
+      pointer-events: none !important;
+    }
+    #leftSidebar.nmq-admin-inspect-readonly .open-profile-btn {
+      opacity: 0.45 !important;
+      cursor: not-allowed !important;
+    }
+
+    /* Nâng cấp giao diện Modal Giám sát & Cấp quyền GV theo chủ đề công nghệ NMQ */
+    #pinSettingModal {
+      background:
+        radial-gradient(circle at 15% 20%, rgba(29, 218, 248, 0.14) 0%, transparent 45%),
+        radial-gradient(circle at 85% 80%, rgba(254, 99, 17, 0.15) 0%, transparent 45%),
+        rgba(3, 10, 20, 0.84) !important;
+      backdrop-filter: blur(10px) !important;
+    }
+    #pinSettingModal > div {
+      background:
+        radial-gradient(circle at 8% 10%, rgba(29, 218, 248, 0.14) 0%, transparent 38%),
+        radial-gradient(circle at 92% 12%, rgba(254, 99, 17, 0.15) 0%, transparent 40%),
+        linear-gradient(155deg, #061826 0%, #0b2033 48%, #131b2c 76%, #24130c 100%) !important;
+      border: 1.5px solid rgba(29, 218, 248, 0.44) !important;
+      box-shadow: 0 28px 80px rgba(0, 0, 0, 0.82), 0 0 28px rgba(29, 218, 248, 0.14) !important;
+    }
+    #pinSettingsForm {
+      max-height: 62vh !important;
+    }
+
+    @media print {
+      #adminInspectBanner, #adminOnlineCountPill {
+        display: none !important;
+      }
+    }
+  `;
+  document.head.appendChild(v10Style);
+
+  // -----------------------------------------------------------------------
+  // 2. CHÈN BANNER GIÁM SÁT CHỈ XEM DƯỚI TOP BAR & BADGE ĐẾM ONLINE TRÊN NÚT CẤP QUYỀN GV
+  // -----------------------------------------------------------------------
+  function ensureAdminInspectBannerEl() {
+    let banner = document.getElementById('adminInspectBanner');
+    if (banner) return banner;
+    banner = document.createElement('div');
+    banner.id = 'adminInspectBanner';
+    banner.className = 'hidden px-3 sm:px-4 py-2 text-white flex flex-wrap items-center justify-between gap-2 shrink-0 z-40 shadow-lg';
+    banner.innerHTML = `
+      <div class="flex items-center gap-2 sm:gap-3 flex-wrap min-w-0">
+        <span class="px-2.5 py-1 rounded-lg bg-cyan-500/20 border border-cyan-400/50 text-cyan-300 text-[11px] font-black uppercase tracking-wider shrink-0">
+          🔒 GIÁM SÁT • CHỈ XEM
+        </span>
+        <div class="flex items-center gap-2 flex-wrap min-w-0">
+          <span class="text-xs sm:text-sm font-black text-white truncate" id="adminInspectTargetName">Đang xem giải của: ---</span>
+          <span id="adminInspectLiveBadge" class="px-2 py-0.5 rounded-full text-[10px] font-black uppercase border"></span>
+        </div>
+        <span class="hidden lg:inline text-[11px] text-amber-200/90 font-semibold">
+          (Mọi thao tác sửa điểm, xóa, bốc thăm đều bị khóa để bảo vệ số liệu của tài khoản này)
+        </span>
+      </div>
+      <div class="flex items-center gap-2 shrink-0">
+        <select id="adminInspectQuickSwitch" class="bg-slate-900/90 border border-cyan-400/40 text-cyan-200 rounded-lg px-2.5 py-1 text-xs font-bold focus:outline-none focus:border-cyan-300 cursor-pointer" title="Chuyển nhanh sang xem giải của giáo viên khác"></select>
+        <button id="adminExitInspectBtn" type="button" class="py-1.5 px-3.5 rounded-lg bg-gradient-to-r from-orange-500 to-amber-500 hover:from-orange-400 hover:to-amber-400 text-slate-950 font-black text-xs uppercase shadow cursor-pointer">
+          ← Quay Về Giải Của Admin
+        </button>
+      </div>
+    `;
+    const topBar = document.getElementById('topGlobalBar');
+    if (topBar) {
+      topBar.insertAdjacentElement('afterend', banner);
+    }
+
+    document.getElementById('adminExitInspectBtn')?.addEventListener('click', () => {
+      exitAdminInspectToOwnWorkspace();
+    });
+
+    document.getElementById('adminInspectQuickSwitch')?.addEventListener('change', (e) => {
+      const targetUser = e.target.value;
+      if (!targetUser || targetUser === '__admin__') {
+        exitAdminInspectToOwnWorkspace();
+      } else {
+        enterAdminInspectTeacher(targetUser);
+      }
+    });
+
+    return banner;
+  }
+
+  ensureAdminInspectBannerEl();
+
+  function detectShortDeviceInfo() {
+    const ua = navigator.userAgent || '';
+    const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
+    let browser = 'Trình duyệt';
+    if (/Edg\//i.test(ua)) browser = 'Edge';
+    else if (/Chrome\//i.test(ua) && !/Edg\//i.test(ua)) browser = 'Chrome';
+    else if (/Firefox\//i.test(ua)) browser = 'Firefox';
+    else if (/Safari\//i.test(ua) && !/Chrome\//i.test(ua)) browser = 'Safari';
+    return `${isMobile ? 'Di động' : 'Máy tính'} • ${browser}`;
+  }
+
+  function formatRelativeTimeVi(ts) {
+    const num = Number(ts || 0);
+    if (!num) return 'Chưa rõ';
+    const diffSec = Math.max(0, Math.floor((Date.now() - num) / 1000));
+    if (diffSec < 30) return 'Vừa hoạt động';
+    if (diffSec < 60) return `${diffSec} giây trước`;
+    const diffMin = Math.floor(diffSec / 60);
+    if (diffMin < 60) return `${diffMin} phút trước`;
+    const d = new Date(num);
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mm = String(d.getMinutes()).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    const mo = String(d.getMonth() + 1).padStart(2, '0');
+    return `${hh}:${mm} ${dd}/${mo}`;
+  }
+
+  // -----------------------------------------------------------------------
+  // 3. HỆ THỐNG PRESENCE (BÁO TRẠNG THÁI ONLINE REALTIME CHO FIREBASE & ĐA TAB CỤC BỘ)
+  // -----------------------------------------------------------------------
+  function readLocalPresenceMap() {
+    try {
+      const raw = localStorage.getItem(LOCAL_PRESENCE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') return parsed;
+      }
+    } catch (e) {}
+    return {};
+  }
+
+  function writeLocalPresenceMap(mapObj) {
+    try {
+      localStorage.setItem(LOCAL_PRESENCE_KEY, JSON.stringify(mapObj));
+    } catch (e) {}
+  }
+
+  function buildMyPresencePayload(username) {
+    const accs = bridge.getAccounts();
+    const acc = accs[username] || {};
+    const curCat = getActiveCategory();
+    const tabName = window.__nmqWorkspaceTabBridge?.getActiveTab?.() || 'setup';
+
+    // Nếu Admin đang xem giải của GV, không lấy tên giải của GV làm tên giải của Admin
+    const isInspectingOther = (username === 'admin' && isAdminInspectingTeacher());
+    return {
+      sid: tabSessionId,
+      username: username,
+      displayName: acc.displayName || username,
+      role: acc.role || 'teacher',
+      online: true,
+      connectedAt: connectedAtTimestamp,
+      lastSeen: Date.now(),
+      tournamentName: isInspectingOther ? 'Đang giám sát hệ thống' : (categories[0]?.tournamentName || 'Chưa đặt tên giải'),
+      categoriesCount: isInspectingOther ? 0 : categories.length,
+      activeCategoryTitle: isInspectingOther ? '' : (curCat?.title || ''),
+      activeTab: tabName,
+      device: detectShortDeviceInfo()
+    };
+  }
+
+  function publishMyPresenceNow() {
+    const authUser = bridge.getCurrentAuthUser();
+    if (!authUser || authUser === 'viewer' || bridge.isInTrialRoomMode()) {
+      stopMyPresence();
+      return;
+    }
+
+    myPresenceOwner = authUser;
+    const payload = buildMyPresencePayload(authUser);
+
+    // 1. Ghi vào LocalStorage (hỗ trợ đa tab cục bộ kể cả khi chưa gắn Firebase)
+    const localMap = readLocalPresenceMap();
+    const now = Date.now();
+    // Dọn dẹp các phiên đã quá hạn trong localMap
+    Object.keys(localMap).forEach(uKey => {
+      const sessObj = localMap[uKey]?.sessions;
+      if (sessObj && typeof sessObj === 'object') {
+        Object.keys(sessObj).forEach(sid => {
+          if (now - Number(sessObj[sid]?.lastSeen || 0) > ONLINE_TTL_MS) {
+            delete sessObj[sid];
+          }
+        });
+      }
+    });
+    if (!localMap[authUser]) localMap[authUser] = { sessions: {}, lastMeta: {} };
+    if (!localMap[authUser].sessions) localMap[authUser].sessions = {};
+    localMap[authUser].sessions[tabSessionId] = payload;
+    localMap[authUser].lastMeta = {
+      lastSeen: payload.lastSeen,
+      displayName: payload.displayName,
+      tournamentName: payload.tournamentName,
+      categoriesCount: payload.categoriesCount,
+      activeCategoryTitle: payload.activeCategoryTitle,
+      device: payload.device
+    };
+    writeLocalPresenceMap(localMap);
+
+    // 2. Ghi lên Firebase Realtime Database với onDisconnect().remove()
+    if (IS_FIREBASE_CONFIGURED) {
+      const userPresRef = db.ref(`${PRESENCE_FB_PATH}/${authUser}`);
+      const sessRef = userPresRef.child(`sessions/${tabSessionId}`);
+      try {
+        if (typeof sessRef.onDisconnect === 'function') {
+          sessRef.onDisconnect().remove().catch(() => {});
+        }
+      } catch (e) {}
+      sessRef.set(payload).catch(() => {});
+      userPresRef.child('lastMeta').set({
+        lastSeen: payload.lastSeen,
+        displayName: payload.displayName,
+        tournamentName: payload.tournamentName,
+        categoriesCount: payload.categoriesCount,
+        activeCategoryTitle: payload.activeCategoryTitle,
+        device: payload.device
+      }).catch(() => {});
+    }
+  }
+
+  function stopMyPresence(targetUser = null) {
+    const ownerToClear = targetUser || myPresenceOwner;
+    clearInterval(myPresenceHeartbeatId);
+    myPresenceHeartbeatId = null;
+    clearInterval(myLocalHeartbeatId);
+    myLocalHeartbeatId = null;
+    clearTimeout(pendingPresenceUpdateTimer);
+
+    if (ownerToClear) {
+      const localMap = readLocalPresenceMap();
+      if (localMap[ownerToClear]?.sessions?.[tabSessionId]) {
+        delete localMap[ownerToClear].sessions[tabSessionId];
+        writeLocalPresenceMap(localMap);
+      }
+      if (IS_FIREBASE_CONFIGURED) {
+        try {
+          db.ref(`${PRESENCE_FB_PATH}/${ownerToClear}/sessions/${tabSessionId}`).remove().catch(() => {});
+        } catch (e) {}
+      }
+    }
+    if (!targetUser || targetUser === myPresenceOwner) {
+      myPresenceOwner = null;
+    }
+  }
+
+  function startMyPresenceForCurrentAuth() {
+    const authUser = bridge.getCurrentAuthUser();
+    if (!authUser || authUser === 'viewer' || bridge.isInTrialRoomMode()) {
+      stopMyPresence();
+      return;
+    }
+    if (myPresenceOwner && myPresenceOwner !== authUser) {
+      stopMyPresence(myPresenceOwner);
+    }
+    connectedAtTimestamp = Date.now();
+    publishMyPresenceNow();
+
+    clearInterval(myPresenceHeartbeatId);
+    myPresenceHeartbeatId = setInterval(() => {
+      if (bridge.getCurrentAuthUser() === authUser && !bridge.isInTrialRoomMode()) {
+        publishMyPresenceNow();
+      } else {
+        stopMyPresence();
+      }
+    }, 20000);
+
+    clearInterval(myLocalHeartbeatId);
+    myLocalHeartbeatId = setInterval(() => {
+      if (bridge.getCurrentAuthUser() === authUser && !bridge.isInTrialRoomMode() && !IS_FIREBASE_CONFIGURED) {
+        publishMyPresenceNow();
+      }
+    }, 8000);
+  }
+
+  function schedulePresenceMetadataPing() {
+    const authUser = bridge.getCurrentAuthUser();
+    if (!authUser || authUser === 'viewer' || bridge.isInTrialRoomMode() || isAdminInspectingTeacher()) return;
+    clearTimeout(pendingPresenceUpdateTimer);
+    pendingPresenceUpdateTimer = setTimeout(() => {
+      publishMyPresenceNow();
+    }, 1800);
+  }
+
+  // Khi kết nối lại Firebase (.info/connected), tự đăng ký lại onDisconnect().remove() + presence ngay
+  if (IS_FIREBASE_CONFIGURED) {
+    db.ref('.info/connected').on('value', (snap) => {
+      if (snap.val() === true) {
+        const authUser = bridge.getCurrentAuthUser();
+        if (authUser && authUser !== 'viewer' && !bridge.isInTrialRoomMode()) {
+          publishMyPresenceNow();
+        }
+      }
+    });
+  }
+
+  // Xóa phiên online tức thì khi đóng tab / tải lại trang
+  window.addEventListener('beforeunload', () => stopMyPresence());
+  window.addEventListener('pagehide', () => stopMyPresence());
+
+  // -----------------------------------------------------------------------
+  // 4. PHÂN TÍCH TRẠNG THÁI ONLINE & TÓM TẮT GIẢI ĐẤU CỦA TỪNG GIÁO VIÊN (CHO ADMIN)
+  // -----------------------------------------------------------------------
+  function getMergedAccountPresence(username) {
+    const fbNode = presenceDataMap[username] || {};
+    const localNode = readLocalPresenceMap()[username] || {};
+    const now = Date.now();
+
+    const mergedSessions = {};
+    if (fbNode.sessions && typeof fbNode.sessions === 'object') {
+      Object.entries(fbNode.sessions).forEach(([sid, val]) => {
+        if (val && typeof val === 'object') mergedSessions[sid] = val;
+      });
+    }
+    if (localNode.sessions && typeof localNode.sessions === 'object') {
+      Object.entries(localNode.sessions).forEach(([sid, val]) => {
+        if (val && typeof val === 'object') {
+          const prev = mergedSessions[sid];
+          if (!prev || Number(val.lastSeen || 0) >= Number(prev.lastSeen || 0)) {
+            mergedSessions[sid] = val;
+          }
+        }
+      });
+    }
+
+    const activeSessions = Object.values(mergedSessions)
+      .filter(s => s && s.online !== false && (now - Number(s.lastSeen || 0)) < ONLINE_TTL_MS)
+      .sort((a, b) => Number(b.lastSeen || 0) - Number(a.lastSeen || 0));
+
+    const latestMetaCandidates = [
+      activeSessions[0],
+      fbNode.lastMeta,
+      localNode.lastMeta
+    ].filter(Boolean).sort((a, b) => Number(b.lastSeen || 0) - Number(a.lastSeen || 0));
+
+    const latestMeta = latestMetaCandidates[0] || null;
+    return {
+      isOnline: activeSessions.length > 0,
+      sessionCount: activeSessions.length,
+      primarySession: activeSessions[0] || null,
+      lastSeen: latestMeta?.lastSeen || 0,
+      activeCategoryTitle: activeSessions[0]?.activeCategoryTitle || '',
+      device: activeSessions[0]?.device || latestMeta?.device || '',
+      liveTournamentName: activeSessions[0]?.tournamentName || latestMeta?.tournamentName || ''
+    };
+  }
+
+  function summarizeCategoriesArray(rawCats, lastModTs = 0) {
+    const parsed = normalizeCategoriesData(rawCats);
+    if (!parsed || parsed.length === 0) {
+      return {
+        hasData: false,
+        tournamentName: 'Chưa khởi tạo giải đấu',
+        categoriesCount: 0,
+        entrantsCount: 0,
+        finishedMatchesCount: 0,
+        categoryTitles: [],
+        lastModified: Number(lastModTs || 0)
+      };
+    }
+
+    let totalEntrants = 0;
+    let totalFinishedMatches = 0;
+    const catTitles = [];
+    parsed.forEach(c => {
+      catTitles.push(c.title || 'Nội dung');
+      totalEntrants += (c.participants || []).filter(isRealDrawParticipant).length;
+      totalFinishedMatches += Object.keys(c.winners || {}).length;
+    });
+
+    return {
+      hasData: true,
+      tournamentName: parsed[0]?.tournamentName || 'Hội Thi Thể Dục Thể Thao',
+      categoriesCount: parsed.length,
+      entrantsCount: totalEntrants,
+      finishedMatchesCount: totalFinishedMatches,
+      categoryTitles: catTitles,
+      lastModified: Number(lastModTs || 0)
+    };
+  }
+
+  async function refreshAllTeacherSummaries() {
+    if (!bridge.isAdminLoggedIn()) return;
+    const accs = bridge.getAccounts();
+    const teachers = Object.values(accs).filter(a => a && a.role === 'teacher');
+
+    await Promise.all(teachers.map(async (t) => {
+      const uname = t.username;
+      let rawCats = null;
+      let lastMod = 0;
+
+      if (IS_FIREBASE_CONFIGURED) {
+        try {
+          const [remoteCats, remoteTs] = await Promise.all([
+            fetchFirebaseRest(`nmq_sports_v3/workspaces/${uname}/categories`).catch(() => null),
+            fetchFirebaseRest(`nmq_sports_v3/workspaces/${uname}/lastModified`).catch(() => 0)
+          ]);
+          if (remoteCats) rawCats = remoteCats;
+          if (remoteTs) lastMod = Number(remoteTs) || 0;
+        } catch (e) {}
+      }
+
+      if (!rawCats) {
+        try {
+          const localRaw = localStorage.getItem(`nmq_ws_v3_${uname}_data`);
+          const localTs = Number(localStorage.getItem(`nmq_ws_v3_${uname}_ts`) || 0);
+          if (localRaw) {
+            rawCats = JSON.parse(localRaw);
+            lastMod = Math.max(lastMod, localTs);
+          }
+        } catch (e) {}
+      }
+
+      teacherSummariesMap[uname] = summarizeCategoriesArray(rawCats, lastMod);
+    }));
+
+    updateOnlineBadgesAndModalLive();
+  }
+
+  function countOnlineTeachers() {
+    const accs = bridge.getAccounts();
+    return Object.values(accs)
+      .filter(a => a && a.role === 'teacher' && getMergedAccountPresence(a.username).isOnline)
+      .length;
+  }
+
+  function updateAdminTopBarOnlinePill() {
+    const openPinBtn = document.getElementById('openPinSettingBtn');
+    if (!openPinBtn) return;
+
+    let pill = document.getElementById('adminOnlineCountPill');
+    if (!bridge.isAdminLoggedIn()) {
+      if (pill) pill.remove();
+      return;
+    }
+
+    if (!pill) {
+      pill = document.createElement('span');
+      pill.id = 'adminOnlineCountPill';
+      openPinBtn.appendChild(pill);
+    }
+
+    const onlineCount = countOnlineTeachers();
+    if (onlineCount > 0) {
+      pill.className = 'ml-1 px-1.5 py-0.5 rounded-full bg-emerald-400/20 border border-emerald-400/60 text-emerald-200 text-[10px] font-black inline-flex items-center gap-1 whitespace-nowrap';
+      pill.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>${onlineCount} online`;
+    } else {
+      pill.className = 'ml-1 px-1.5 py-0.5 rounded-full bg-slate-900/60 border border-purple-300/30 text-purple-200/80 text-[10px] font-bold whitespace-nowrap';
+      pill.textContent = '0 online';
+    }
+  }
+
+  function updateInspectBannerUI() {
+    const banner = document.getElementById('adminInspectBanner');
+    if (!banner) return;
+
+    if (!isAdminInspectingTeacher()) {
+      banner.classList.add('hidden');
+      banner.classList.remove('flex');
+      return;
+    }
+
+    const accs = bridge.getAccounts();
+    const targetAcc = accs[adminInspectingOwner] || { username: adminInspectingOwner, displayName: adminInspectingOwner };
+    const pres = getMergedAccountPresence(adminInspectingOwner);
+
+    const nameEl = document.getElementById('adminInspectTargetName');
+    if (nameEl) {
+      nameEl.textContent = `Đang xem giải của: ${targetAcc.displayName || targetAcc.username} (${targetAcc.username})`;
+    }
+
+    const badgeEl = document.getElementById('adminInspectLiveBadge');
+    if (badgeEl) {
+      if (pres.isOnline) {
+        badgeEl.className = 'px-2 py-0.5 rounded-full text-[10px] font-black uppercase bg-emerald-500/20 text-emerald-300 border border-emerald-400/50 inline-flex items-center gap-1';
+        badgeEl.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>Đang Online`;
+      } else {
+        badgeEl.className = 'px-2 py-0.5 rounded-full text-[10px] font-bold uppercase bg-slate-800 text-slate-300 border border-slate-600';
+        badgeEl.textContent = pres.lastSeen ? `Ngoại tuyến • ${formatRelativeTimeVi(pres.lastSeen)}` : 'Ngoại tuyến';
+      }
+    }
+
+    const quickSelect = document.getElementById('adminInspectQuickSwitch');
+    if (quickSelect) {
+      const teachers = Object.values(accs)
+        .filter(a => a && a.role === 'teacher')
+        .sort((a, b) => String(a.username).localeCompare(String(b.username), 'vi'));
+
+      quickSelect.innerHTML = `<option value="__admin__">🏠 Giải của Admin (Có quyền sửa)</option>` + teachers.map(t => {
+        const tp = getMergedAccountPresence(t.username);
+        const dot = tp.isOnline ? '🟢' : '⚪';
+        return `<option value="${escapeHtml(t.username)}" ${t.username === adminInspectingOwner ? 'selected' : ''}>${dot} ${escapeHtml(t.displayName || t.username)} (${escapeHtml(t.username)})</option>`;
+      }).join('');
+    }
+
+    banner.classList.remove('hidden');
+    banner.classList.add('flex');
+  }
+
+  function updateOnlineBadgesAndModalLive() {
+    updateAdminTopBarOnlinePill();
+    updateInspectBannerUI();
+
+    const pinModal = document.getElementById('pinSettingModal');
+    if (pinModal && !pinModal.classList.contains('hidden') && bridge.isAdminLoggedIn()) {
+      // Nếu người dùng đang gõ vào ô input trong modal, chỉ cập nhật các nhãn trạng thái & hộp thông tin giải đấu để không mất focus!
+      const activeEl = document.activeElement;
+      const isTypingInsideModal = activeEl && pinModal.contains(activeEl) && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'TEXTAREA');
+      if (isTypingInsideModal) {
+        patchModalOnlineStatusesInPlace();
+      } else {
+        renderV10TeacherMonitorModal();
+      }
+    }
+  }
+
+  function attachAdminPresenceWatcher() {
+    if (!bridge.isAdminLoggedIn()) return;
+
+    if (IS_FIREBASE_CONFIGURED && !adminPresenceListenerAttached) {
+      adminPresenceListenerAttached = true;
+      db.ref(PRESENCE_FB_PATH).on('value', (snap) => {
+        presenceDataMap = snap.val() || {};
+        updateOnlineBadgesAndModalLive();
+      });
+    }
+
+    clearInterval(presenceRefreshTickId);
+    presenceRefreshTickId = setInterval(() => {
+      if (bridge.isAdminLoggedIn()) {
+        updateOnlineBadgesAndModalLive();
+      } else {
+        clearInterval(presenceRefreshTickId);
+      }
+    }, 10000);
+
+    updateAdminTopBarOnlinePill();
+  }
+
+  function detachAdminPresenceWatcher() {
+    if (IS_FIREBASE_CONFIGURED && adminPresenceListenerAttached) {
+      try { db.ref(PRESENCE_FB_PATH).off(); } catch (e) {}
+      adminPresenceListenerAttached = false;
+    }
+    clearInterval(presenceRefreshTickId);
+    presenceRefreshTickId = null;
+  }
+
+  // Lắng nghe thay đổi từ tab khác trên cùng máy (hỗ trợ test trực tiếp kể cả khi chưa điền Firebase)
+  window.addEventListener('storage', (e) => {
+    if (!e.key) return;
+    if (e.key === LOCAL_PRESENCE_KEY) {
+      if (bridge.isAdminLoggedIn()) {
+        updateOnlineBadgesAndModalLive();
+      }
+      return;
+    }
+    // Khi Admin đang xem giải của GV cục bộ (chưa gắn Firebase) -> tự cập nhật live khi tab GV lưu dữ liệu!
+    if (isAdminInspectingTeacher() && e.key === `nmq_ws_v3_${adminInspectingOwner}_data` && e.newValue) {
+      try {
+        const parsed = normalizeCategoriesData(JSON.parse(e.newValue));
+        if (parsed && parsed.length > 0) {
+          isRemoteUpdating = true;
+          categories = parsed;
+          if (!categories.some(c => c.id === activeCategoryId)) {
+            activeCategoryId = categories[0].id;
+          }
+          syncUIFromActiveCategory();
+          if (isSummaryView) renderSummaryView();
+          isRemoteUpdating = false;
+        }
+      } catch (err) {}
+    }
+    if (isAdminInspectingTeacher() && e.key === `nmq_ws_v3_${adminInspectingOwner}_logo`) {
+      applyLogoToUI(e.newValue || null);
+    }
+  });
+
+  // -----------------------------------------------------------------------
+  // 5. CHẾ ĐỘ ADMIN VÀO XEM GIẢI CỦA GIÁO VIÊN (TUYỆT ĐỐI CHỈ XEM - KHÔNG CAN THIỆP)
+  // -----------------------------------------------------------------------
+  function enterAdminInspectTeacher(teacherUsername) {
+    if (!bridge.isAdminLoggedIn()) return;
+    const cleanUser = bridge.sanitizeAccountKey(teacherUsername);
+    const accs = bridge.getAccounts();
+    if (!cleanUser || cleanUser === 'admin' || !accs[cleanUser]) {
+      showToast('Không tìm thấy tài khoản giáo viên cần xem!', 'error');
+      return;
+    }
+
+    adminInspectingOwner = cleanUser;
+    document.getElementById('pinSettingModal')?.classList.add('hidden');
+
+    // Chuyển toàn bộ workspace đọc sang tài khoản GV được chọn
+    bridge.switchWorkspaceToOwner(cleanUser, { isViewerLink: false });
+
+    // Nếu GV đã có sơ đồ / bảng đấu thì mở thẳng Tab 2 (Sơ đồ), ngược lại mở Tab 1 (Danh sách VĐV - Chỉ xem)
+    const cur = getActiveCategory();
+    const targetTab = cur && cur.isBracketVisible ? 'bracket' : 'setup';
+    if (window.__nmqWorkspaceTabBridge?.setActiveTab) {
+      window.__nmqWorkspaceTabBridge.setActiveTab(targetTab);
+    }
+
+    updateInspectBannerUI();
+    applyRolePermissionsUI();
+
+    const displayName = accs[cleanUser]?.displayName || cleanUser;
+    showToast(`👁️ Đang xem giải của "${displayName}" (${cleanUser}) ở chế độ CHỈ XEM — không thể chỉnh sửa số liệu!`);
+  }
+
+  function exitAdminInspectToOwnWorkspace(silent = false) {
+    if (!adminInspectingOwner) return;
+    adminInspectingOwner = null;
+
+    if (bridge.isAdminLoggedIn()) {
+      bridge.switchWorkspaceToOwner('admin', { isViewerLink: false });
+      if (window.__nmqWorkspaceTabBridge?.setActiveTab) {
+        window.__nmqWorkspaceTabBridge.setActiveTab('setup');
+      }
+      applyRolePermissionsUI();
+      updateInspectBannerUI();
+      if (!silent) showToast('✅ Đã quay về giải đấu của Quản trị viên (Toàn quyền chỉnh sửa)!');
+    } else {
+      updateInspectBannerUI();
+    }
+  }
+
+  // -----------------------------------------------------------------------
+  // 6. KHÓA CHẶT 100% MỌI HÀM GHI / XÓA / CAN THIỆP SỐ LIỆU KHI ADMIN ĐANG XEM GIẢI GV
+  // -----------------------------------------------------------------------
+  const _origCanEditV10 = canEditCategory;
+  canEditCategory = function(cat) {
+    if (isAdminInspectingTeacher()) return false;
+    return _origCanEditV10(cat);
+  };
+
+  const _origSaveMatchV10 = saveMatchResultAndScoreToFirebase;
+  saveMatchResultAndScoreToFirebase = function(cat, matchId, winnerPos, scoreObj) {
+    if (isAdminInspectingTeacher()) return;
+    const res = _origSaveMatchV10(cat, matchId, winnerPos, scoreObj);
+    schedulePresenceMetadataPing();
+    return res;
+  };
+
+  const _origSaveOneCatV10 = saveOneCategoryToFirebase;
+  saveOneCategoryToFirebase = function(cat, immediate = false) {
+    if (isAdminInspectingTeacher()) return;
+    const res = _origSaveOneCatV10(cat, immediate);
+    schedulePresenceMetadataPing();
+    return res;
+  };
+
+  const _origSaveAllCatsV10 = saveAllCategoriesToFirebase;
+  saveAllCategoriesToFirebase = function() {
+    if (isAdminInspectingTeacher()) return;
+    const res = _origSaveAllCatsV10();
+    schedulePresenceMetadataPing();
+    return res;
+  };
+
+  const _origDeleteCatV10 = deleteOrResetCategoryById;
+  deleteOrResetCategoryById = function(targetCatId) {
+    if (isAdminInspectingTeacher()) {
+      showToast('🔒 Chế độ Chỉ Xem: Admin không thể xóa hoặc làm mới dữ liệu của giáo viên!', 'error');
+      return;
+    }
+    return _origDeleteCatV10(targetCatId);
+  };
+
+  const _origCommitScoreV10 = commitMatchScoreAndWinner;
+  commitMatchScoreAndWinner = function(forcedWinnerPos = null, clearAll = false) {
+    if (isAdminInspectingTeacher()) {
+      showToast('🔒 Chế độ Chỉ Xem: Admin không thể sửa tỉ số của tài khoản giáo viên!', 'error');
+      return;
+    }
+    return _origCommitScoreV10(forcedWinnerPos, clearAll);
+  };
+
+  const _origOpenProfileV10 = openAthleteProfileModal;
+  openAthleteProfileModal = function(idx) {
+    if (isAdminInspectingTeacher()) {
+      showToast('🔒 Chế độ Chỉ Xem: Không thể chỉnh sửa hồ sơ VĐV của tài khoản giáo viên!', 'error');
+      return;
+    }
+    return _origOpenProfileV10(idx);
+  };
+
+  if (typeof openBackupManagerModal === 'function') {
+    const _origOpenBackupV10 = openBackupManagerModal;
+    openBackupManagerModal = function() {
+      if (isAdminInspectingTeacher()) {
+        showToast('🔒 Hãy quay về giải của Admin trước khi mở Sao lưu / Khôi phục!', 'error');
+        return;
+      }
+      return _origOpenBackupV10();
+    };
+  }
+
+  if (typeof applyRestoreFromBackupPayload === 'function') {
+    const _origRestoreBackupV10 = applyRestoreFromBackupPayload;
+    applyRestoreFromBackupPayload = function(payload) {
+      if (isAdminInspectingTeacher()) {
+        showToast('🔒 Không thể khôi phục đè lên giải của tài khoản giáo viên!', 'error');
+        return;
+      }
+      return _origRestoreBackupV10(payload);
+    };
+  }
+
+  // Bọc applyRolePermissionsUI để giữ nút "Cấp Quyền GV", ẩn toàn bộ nút chỉnh sửa và bật khóa giao diện Tab 1 khi đang giám sát
+  const _origApplyRoleV10 = applyRolePermissionsUI;
+  applyRolePermissionsUI = function() {
+    _origApplyRoleV10();
+
+    const inspecting = isAdminInspectingTeacher();
+    leftSidebar.classList.toggle('nmq-admin-inspect-readonly', inspecting);
+
+    if (inspecting) {
+      const accs = bridge.getAccounts();
+      const targetAcc = accs[adminInspectingOwner];
+      const targetName = (targetAcc?.displayName || adminInspectingOwner).toUpperCase();
+
+      const roleBadge = document.getElementById('currentRoleBadge');
+      if (roleBadge) {
+        roleBadge.className = 'px-2.5 py-1 rounded-lg text-xs font-black uppercase tracking-wider bg-cyan-600 text-white border border-cyan-300/60 shadow select-none';
+        roleBadge.textContent = `👁️ XEM: ${targetName}`;
+      }
+
+      // Ẩn toàn bộ nút tác động dữ liệu trên Top Bar & Toolbar
+      ['addCategoryBtn', 'deleteOrResetActiveCatBtn', 'openScheduleModalBtn', 'openBackupModalBtn', 'quickBackupBarBtn'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) {
+          el.classList.add('hidden');
+          el.classList.remove('flex');
+        }
+      });
+
+      // Vô hiệu hóa toàn bộ ô nhập trong #leftSidebar & Header
+      leftSidebar.querySelectorAll('input, select, textarea').forEach(el => {
+        el.disabled = true;
+      });
+      if (tournamentNameInput) tournamentNameInput.disabled = true;
+      if (categoryNameInput) categoryNameInput.disabled = true;
+      if (toolbarCourtSelect) toolbarCourtSelect.disabled = true;
+      if (toolbarThirdPlaceCheckbox) toolbarThirdPlaceCheckbox.disabled = true;
+    } else {
+      // Khôi phục lại khả năng nhập cho các select định dạng ở Tab 1 nếu có quyền chỉnh sửa
+      const editable = canEditCategory(getActiveCategory());
+      if (editable) {
+        ['sidebarCategoryNameInput', 'sidebarCourtSelect', 'compTypeSelect', 'sizeSelect', 'sidebarThirdPlaceCheckbox', 'categoryFormatSelect', 'groupCountSelect', 'groupAdvancementSelect'].forEach(id => {
+          const el = document.getElementById(id);
+          if (el) el.disabled = false;
+        });
+      }
+    }
+
+    updateAdminTopBarOnlinePill();
+    updateInspectBannerUI();
+  };
+
+  // Bọc renderParticipantsList để khi Admin đang xem ở Tab 1, mọi ô input vẫn bị khóa hoàn toàn
+  const _origRenderParticipantsV10 = renderParticipantsList;
+  renderParticipantsList = function() {
+    _origRenderParticipantsV10();
+    if (isAdminInspectingTeacher()) {
+      participantsList.querySelectorAll('input, select, textarea').forEach(el => {
+        el.disabled = true;
+      });
+    }
+  };
+
+  // -----------------------------------------------------------------------
+  // 7. NÂNG CẤP MODAL "CẤP QUYỀN GV" -> "GIÁM SÁT ONLINE & CẤP QUYỀN GV"
+  // -----------------------------------------------------------------------
+  function patchModalOnlineStatusesInPlace() {
+    const accs = bridge.getAccounts();
+    const teachers = Object.values(accs).filter(a => a && a.role === 'teacher');
+    const onlineCount = countOnlineTeachers();
+
+    const onlineStatEl = document.getElementById('v10ModalOnlineStat');
+    const offlineStatEl = document.getElementById('v10ModalOfflineStat');
+    if (onlineStatEl) onlineStatEl.textContent = `${onlineCount} đang online`;
+    if (offlineStatEl) offlineStatEl.textContent = `${Math.max(0, teachers.length - onlineCount)} ngoại tuyến`;
+
+    teachers.forEach(t => {
+      const pres = getMergedAccountPresence(t.username);
+      const badge = document.querySelector(`[data-v10-status-badge="${t.username}"]`);
+      if (badge) {
+        if (pres.isOnline) {
+          badge.className = 'px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/50 text-[10px] font-black inline-flex items-center gap-1';
+          badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>Đang Online${pres.sessionCount > 1 ? ` (${pres.sessionCount} tab)` : ''}`;
+        } else {
+          badge.className = 'px-2 py-0.5 rounded-full bg-slate-800 text-slate-400 border border-slate-700 text-[10px] font-bold inline-flex items-center gap-1';
+          badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-slate-500"></span>Ngoại tuyến`;
+        }
+      }
+    });
+  }
+
+  function renderV10TeacherMonitorModal() {
+    const form = document.getElementById('pinSettingsForm');
+    if (!form) return;
+
+    const modalTitle = document.querySelector('#pinSettingModal h3');
+    if (modalTitle) {
+      modalTitle.textContent = 'Giám Sát Online & Cấp Quyền Tài Khoản Giáo Viên';
+      modalTitle.className = 'text-base sm:text-lg font-black uppercase tracking-wider text-cyan-300';
+    }
+
+    const modalCard = document.querySelector('#pinSettingModal > div');
+    if (modalCard) {
+      modalCard.className = 'bg-slate-900 border border-slate-700 rounded-2xl max-w-3xl w-full p-5 sm:p-6 text-white shadow-2xl my-auto max-h-[92vh] flex flex-col';
+    }
+
+    const accs = bridge.getAccounts();
+    const adminAcc = accs.admin || bridge.DEFAULT_ACCOUNTS.admin;
+    const allTeachers = Object.values(accs)
+      .filter(a => a && a.role === 'teacher')
+      .sort((a, b) => {
+        // Ưu tiên tài khoản đang Online hiển thị lên đầu danh sách để Admin thấy ngay!
+        const aOn = getMergedAccountPresence(a.username).isOnline ? 1 : 0;
+        const bOn = getMergedAccountPresence(b.username).isOnline ? 1 : 0;
+        if (bOn !== aOn) return bOn - aOn;
+        return String(a.username).localeCompare(String(b.username), 'vi');
+      });
+
+    const onlineTeachersCount = allTeachers.filter(t => getMergedAccountPresence(t.username).isOnline).length;
+    const offlineTeachersCount = Math.max(0, allTeachers.length - onlineTeachersCount);
+    const displayedTeachers = teacherModalFilter === 'online'
+      ? allTeachers.filter(t => getMergedAccountPresence(t.username).isOnline)
+      : allTeachers;
+
+    form.innerHTML = `
+      <!-- Thanh tổng quan trạng thái Online & bộ lọc nhanh -->
+      <div class="p-3 rounded-xl bg-slate-950/80 border border-cyan-500/30 flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2 flex-wrap">
+          <span class="px-2.5 py-1 rounded-lg bg-slate-800 border border-slate-700 text-xs font-extrabold text-slate-200">
+            👥 Tổng: ${allTeachers.length} GV
+          </span>
+          <span id="v10ModalOnlineStat" class="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-400/50 text-xs font-black text-emerald-300 inline-flex items-center gap-1.5">
+            <span class="w-2 h-2 rounded-full bg-emerald-400 ${onlineTeachersCount > 0 ? 'animate-pulse' : ''}"></span>
+            ${onlineTeachersCount} đang online
+          </span>
+          <span id="v10ModalOfflineStat" class="px-2.5 py-1 rounded-lg bg-slate-800/80 border border-slate-700 text-xs font-bold text-slate-400">
+            ⚪ ${offlineTeachersCount} ngoại tuyến
+          </span>
+        </div>
+
+        <div class="flex items-center gap-1.5">
+          <button type="button" id="v10FilterAllBtn" class="px-2.5 py-1 rounded-lg text-[11px] font-black cursor-pointer transition-colors ${teacherModalFilter === 'all' ? 'bg-cyan-500 text-slate-950' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}">
+            Tất cả
+          </button>
+          <button type="button" id="v10FilterOnlineBtn" class="px-2.5 py-1 rounded-lg text-[11px] font-black cursor-pointer transition-colors ${teacherModalFilter === 'online' ? 'bg-emerald-500 text-slate-950' : 'bg-slate-800 text-emerald-300 hover:bg-slate-700'}">
+            🟢 Chỉ đang Online
+          </button>
+          <button type="button" id="v10RefreshSummariesBtn" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-300 border border-amber-500/30 text-[11px] font-bold cursor-pointer" title="Tải lại tên giải đấu và trạng thái mới nhất của tất cả giáo viên">
+            🔄 Làm mới
+          </button>
+        </div>
+      </div>
+
+      <!-- 1. Mật khẩu Quản trị viên -->
+      <div class="p-3 rounded-xl bg-purple-950/40 border border-purple-500/40 flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <div class="text-xs font-black uppercase text-purple-300">Tài khoản Quản Trị Viên (Admin)</div>
+          <div class="text-[10px] text-slate-400">Tên đăng nhập: <strong class="text-white">admin</strong> • ${isAdminInspectingTeacher() ? '<span class="text-cyan-300 font-bold">Đang giám sát giải GV</span>' : '<span class="text-emerald-300 font-bold">Đang ở giải của Admin</span>'}</div>
+        </div>
+        <div class="flex items-center gap-2">
+          ${isAdminInspectingTeacher() ? `<button type="button" id="v10BackToAdminFromModalBtn" class="py-1.5 px-3 rounded-lg bg-orange-500 hover:bg-orange-400 text-slate-950 font-black text-[11px] cursor-pointer">← Về Giải Admin</button>` : ''}
+          <input id="adminPassEditInput" type="text" value="${escapeHtml(adminAcc.password || '9999')}" placeholder="Mật khẩu Admin"
+            class="w-32 bg-slate-900 border border-purple-500/50 rounded-lg px-2.5 py-1.5 text-center font-black text-xs text-white focus:outline-none focus:border-purple-400" />
+        </div>
+      </div>
+
+      <!-- 2. Form thêm tài khoản Giáo viên mới -->
+      <div class="p-3 rounded-xl bg-slate-900/80 border border-emerald-500/40 space-y-2">
+        <div class="text-xs font-black uppercase text-emerald-400">+ Cấp Tài Khoản Giáo Viên Mới</div>
+        <div class="grid grid-cols-1 sm:grid-cols-12 gap-2">
+          <input id="newTeacherUserInp" type="text" placeholder="Tên ĐN (VD: gv4)" class="sm:col-span-3 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-bold text-white focus:outline-none focus:border-emerald-400" />
+          <input id="newTeacherNameInp" type="text" placeholder="Họ tên Giáo viên..." class="sm:col-span-4 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-emerald-400" />
+          <input id="newTeacherPassInp" type="text" placeholder="Mật khẩu..." class="sm:col-span-3 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-bold text-white focus:outline-none focus:border-emerald-400" />
+          <button id="addNewTeacherBtn" type="button" class="sm:col-span-2 py-1.5 px-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs uppercase cursor-pointer">
+            + Thêm
+          </button>
+        </div>
+      </div>
+
+      <!-- 3. Danh sách Tài khoản Giáo viên kèm trạng thái Online & Giải đấu đang làm -->
+      <div class="space-y-2.5">
+        <div class="flex items-center justify-between">
+          <div class="text-[11px] font-black uppercase text-amber-400">
+            Danh Sách Tài Khoản Giáo Viên (${displayedTeachers.length}/${allTeachers.length})
+          </div>
+          <span class="text-[10px] text-slate-400 italic">Bấm "👁️ Xem Giải" để vào xem trực tiếp (chỉ xem, không sửa số liệu)</span>
+        </div>
+
+        ${displayedTeachers.length === 0
+          ? `<div class="text-xs text-slate-400 text-center py-5 bg-slate-950/70 rounded-xl border border-slate-800">
+              ${teacherModalFilter === 'online' ? 'Hiện chưa có tài khoản giáo viên nào đang Online.' : 'Chưa có tài khoản giáo viên nào.'}
+            </div>`
+          : displayedTeachers.map(t => {
+              const pres = getMergedAccountPresence(t.username);
+              const sum = teacherSummariesMap[t.username];
+              const isInspectingThis = isAdminInspectingTeacher() && adminInspectingOwner === t.username;
+
+              const tourneyTitle = (sum && sum.hasData && sum.tournamentName)
+                ? sum.tournamentName
+                : (pres.liveTournamentName || 'Chưa khởi tạo giải đấu');
+
+              const statusBadgeHtml = pres.isOnline
+                ? `<span data-v10-status-badge="${escapeHtml(t.username)}" class="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/50 text-[10px] font-black inline-flex items-center gap-1">
+                     <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>Đang Online${pres.sessionCount > 1 ? ` (${pres.sessionCount} tab)` : ''}
+                   </span>`
+                : `<span data-v10-status-badge="${escapeHtml(t.username)}" class="px-2 py-0.5 rounded-full bg-slate-800 text-slate-400 border border-slate-700 text-[10px] font-bold inline-flex items-center gap-1">
+                     <span class="w-1.5 h-1.5 rounded-full bg-slate-500"></span>Ngoại tuyến
+                   </span>`;
+
+              const activityMetaText = pres.isOnline
+                ? `${pres.device ? `${pres.device} • ` : ''}${pres.activeCategoryTitle ? `Đang mở: ${pres.activeCategoryTitle}` : 'Đang hoạt động'}`
+                : (pres.lastSeen ? `Online gần nhất: ${formatRelativeTimeVi(pres.lastSeen)}` : (sum?.lastModified ? `Cập nhật giải: ${formatRelativeTimeVi(sum.lastModified)}` : 'Chưa từng đăng nhập'));
+
+              const summaryStatsHtml = sum
+                ? (sum.hasData
+                    ? `<div class="flex flex-wrap items-center gap-1.5 mt-1">
+                         <span class="px-2 py-0.5 rounded bg-slate-800 text-cyan-300 border border-cyan-500/30 text-[10px] font-bold">${sum.categoriesCount} nội dung</span>
+                         <span class="px-2 py-0.5 rounded bg-slate-800 text-amber-300 border border-amber-500/30 text-[10px] font-bold">${sum.entrantsCount} VĐV/Đội</span>
+                         <span class="px-2 py-0.5 rounded bg-slate-800 text-emerald-300 border border-emerald-500/30 text-[10px] font-bold">${sum.finishedMatchesCount} trận đã có KQ</span>
+                       </div>`
+                    : `<div class="text-[10px] text-slate-400 italic mt-0.5">Chưa có dữ liệu giải đấu được lưu.</div>`)
+                : `<div class="text-[10px] text-slate-500 italic mt-0.5">⏳ Đang tải thông tin giải đấu...</div>`;
+
+              return `
+                <div class="p-3 rounded-xl bg-slate-900/90 border transition-all space-y-2 ${
+                  isInspectingThis
+                    ? 'border-cyan-400 ring-1 ring-cyan-400/50'
+                    : (t.active === false
+                        ? 'border-red-500/50 opacity-75'
+                        : (pres.isOnline ? 'border-emerald-500/50 shadow-[0_0_16px_rgba(16,185,129,0.12)]' : 'border-slate-700/90'))
+                }">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div class="flex items-center gap-1.5 flex-wrap min-w-0">
+                      <span class="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[11px] font-black">${escapeHtml(t.username)}</span>
+                      ${statusBadgeHtml}
+                      <span class="px-1.5 py-0.5 rounded text-[10px] font-bold ${t.active === false ? 'bg-red-500/20 text-red-300 border border-red-500/40' : 'bg-slate-800 text-slate-300 border border-slate-700'}">
+                        ${t.active === false ? '🔒 Đã khóa' : 'Mở'}
+                      </span>
+                    </div>
+                    <div class="flex items-center gap-1.5 flex-wrap shrink-0">
+                      ${isInspectingThis
+                        ? `<button type="button" data-exit-inspect="1" class="v10-exit-inspect-btn px-2.5 py-1 rounded-lg bg-orange-500 hover:bg-orange-400 text-slate-950 text-[11px] font-black cursor-pointer">✓ Đang Xem • Thoát</button>`
+                        : `<button type="button" data-inspect-teacher="${escapeHtml(t.username)}" class="v10-inspect-teacher-btn px-2.5 py-1 rounded-lg bg-gradient-to-r from-cyan-500 to-sky-600 hover:from-cyan-400 hover:to-sky-500 text-slate-950 text-[11px] font-black shadow cursor-pointer" title="Vào xem trực tiếp giải đấu của tài khoản này (Chỉ xem, không thể chỉnh sửa số liệu)">👁️ Xem Giải</button>`
+                      }
+                      <button type="button" data-toggle-teacher="${escapeHtml(t.username)}" class="toggle-teacher-btn px-2 py-1 rounded-lg bg-slate-800 hover:bg-amber-600 text-[10px] font-bold text-white border border-slate-700 cursor-pointer">${t.active === false ? 'Mở khóa' : 'Khóa'}</button>
+                      <button type="button" data-revoke-teacher="${escapeHtml(t.username)}" class="revoke-teacher-btn px-2 py-1 rounded-lg bg-sky-600/20 hover:bg-sky-600 text-sky-300 hover:text-white border border-sky-500/40 text-[10px] font-bold cursor-pointer" title="Đăng xuất ngay các máy đang dùng tài khoản này">Thu hồi</button>
+                      <button type="button" data-del-teacher="${escapeHtml(t.username)}" class="del-teacher-btn px-2 py-1 rounded-lg bg-red-600/20 hover:bg-red-600 text-red-300 hover:text-white border border-red-500/40 text-[10px] font-bold cursor-pointer">Xóa</button>
+                    </div>
+                  </div>
+
+                  <!-- Hộp thông tin giải đang làm -->
+                  <div class="px-3 py-2 rounded-lg bg-slate-950/85 border border-slate-800/90">
+                    <div class="flex flex-wrap items-center justify-between gap-1.5">
+                      <div class="text-xs font-extrabold text-white truncate">
+                        🏆 <span class="text-cyan-200">${escapeHtml(tourneyTitle)}</span>
+                      </div>
+                      <span class="text-[10px] font-semibold ${pres.isOnline ? 'text-emerald-300' : 'text-slate-400'}">
+                        ${escapeHtml(activityMetaText)}
+                      </span>
+                    </div>
+                    ${summaryStatsHtml}
+                  </div>
+
+                  <!-- Sửa tên hiển thị & mật khẩu -->
+                  <div class="grid grid-cols-12 gap-2">
+                    <input type="text" data-teacher-name="${escapeHtml(t.username)}" value="${escapeHtml(t.displayName || '')}" placeholder="Tên hiển thị..."
+                      class="teacher-name-edit col-span-7 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-cyan-400" />
+                    <input type="text" data-teacher-pass="${escapeHtml(t.username)}" value="${escapeHtml(t.password || '')}" placeholder="Mật khẩu"
+                      class="teacher-pass-edit col-span-5 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-center font-black text-xs text-white focus:outline-none focus:border-amber-400" />
+                  </div>
+                </div>
+              `;
+            }).join('')}
+      </div>
+    `;
+
+    // Gắn sự kiện bộ lọc & nút làm mới
+    document.getElementById('v10FilterAllBtn')?.addEventListener('click', () => {
+      teacherModalFilter = 'all';
+      renderV10TeacherMonitorModal();
+    });
+    document.getElementById('v10FilterOnlineBtn')?.addEventListener('click', () => {
+      teacherModalFilter = 'online';
+      renderV10TeacherMonitorModal();
+    });
+    document.getElementById('v10RefreshSummariesBtn')?.addEventListener('click', () => {
+      refreshAllTeacherSummaries();
+      showToast('Đã làm mới trạng thái Online & danh sách giải đấu của giáo viên!');
+    });
+    document.getElementById('v10BackToAdminFromModalBtn')?.addEventListener('click', () => {
+      document.getElementById('pinSettingModal')?.classList.add('hidden');
+      exitAdminInspectToOwnWorkspace();
+    });
+
+    // Nút Vào Xem Giải (Chỉ Xem)
+    form.querySelectorAll('.v10-inspect-teacher-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const u = btn.getAttribute('data-inspect-teacher');
+        if (u) enterAdminInspectTeacher(u);
+      });
+    });
+    form.querySelectorAll('.v10-exit-inspect-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.getElementById('pinSettingModal')?.classList.add('hidden');
+        exitAdminInspectToOwnWorkspace();
+      });
+    });
+
+    // Thêm giáo viên mới
+    document.getElementById('addNewTeacherBtn')?.addEventListener('click', () => {
+      const accsNow = bridge.getAccounts();
+      const uname = bridge.sanitizeAccountKey(document.getElementById('newTeacherUserInp')?.value || '');
+      const dname = (document.getElementById('newTeacherNameInp')?.value || '').trim() || uname.toUpperCase();
+      const pass = (document.getElementById('newTeacherPassInp')?.value || '').trim();
+
+      if (!uname || uname.length < 2) {
+        showToast('Tên đăng nhập cần tối thiểu 2 ký tự (chữ/số, không dấu)!', 'error');
+        return;
+      }
+      if (uname === 'admin' || accsNow[uname]) {
+        showToast(`Tên đăng nhập "${uname}" đã tồn tại!`, 'error');
+        return;
+      }
+      if (!pass) {
+        showToast('Vui lòng nhập mật khẩu cho tài khoản Giáo viên!', 'error');
+        return;
+      }
+
+      accsNow[uname] = {
+        username: uname,
+        displayName: dname,
+        password: pass,
+        role: 'teacher',
+        active: true,
+        version: Date.now()
+      };
+      bridge.saveAccountsToServerAndLocal();
+      renderV10TeacherMonitorModal();
+      refreshAllTeacherSummaries();
+      showToast(`✅ Đã cấp tài khoản Giáo viên "${dname}" (${uname})!`);
+    });
+
+    // Khóa / Mở khóa
+    form.querySelectorAll('.toggle-teacher-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const accsNow = bridge.getAccounts();
+        const u = btn.getAttribute('data-toggle-teacher');
+        if (!accsNow[u]) return;
+        accsNow[u].active = accsNow[u].active === false ? true : false;
+        accsNow[u].version = Date.now();
+        bridge.saveAccountsToServerAndLocal();
+        renderV10TeacherMonitorModal();
+        showToast(accsNow[u].active ? `Đã mở khóa tài khoản ${u}!` : `🔒 Đã khóa tài khoản ${u}!`);
+      });
+    });
+
+    // Thu hồi phiên đăng nhập
+    form.querySelectorAll('.revoke-teacher-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const accsNow = bridge.getAccounts();
+        const u = btn.getAttribute('data-revoke-teacher');
+        if (!accsNow[u]) return;
+        accsNow[u].version = Date.now();
+        bridge.saveAccountsToServerAndLocal();
+        showToast(`🔒 Đã thu hồi toàn bộ phiên đăng nhập của tài khoản ${u}!`);
+      });
+    });
+
+    // Xóa tài khoản
+    form.querySelectorAll('.del-teacher-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const accsNow = bridge.getAccounts();
+        const u = btn.getAttribute('data-del-teacher');
+        if (!accsNow[u]) return;
+        if (!window.confirm(`Xóa tài khoản giáo viên "${accsNow[u].displayName || u}" (${u})?`)) return;
+        if (adminInspectingOwner === u) exitAdminInspectToOwnWorkspace(true);
+        delete accsNow[u];
+        delete teacherSummariesMap[u];
+        bridge.saveAccountsToServerAndLocal();
+        renderV10TeacherMonitorModal();
+        showToast(`Đã xóa tài khoản giáo viên ${u}!`);
+      });
+    });
+  }
+
+  // Nâng cấp nút "Cấp Quyền GV" trên Top Bar để mở Modal Giám sát & Cấp quyền V10
+  const curPinBtn = document.getElementById('openPinSettingBtn');
+  if (curPinBtn) {
+    const freshPinBtn = curPinBtn.cloneNode(true);
+    curPinBtn.parentNode.replaceChild(freshPinBtn, curPinBtn);
+    freshPinBtn.addEventListener('click', () => {
+      if (!bridge.isAdminLoggedIn()) return;
+      renderV10TeacherMonitorModal();
+      document.getElementById('pinSettingModal')?.classList.remove('hidden');
+      refreshAllTeacherSummaries();
+    });
+  }
+
+  // Cho phép bấm ra nền mờ hoặc nhấn phím ESC để đóng Modal Giám sát & Cấp quyền GV
+  const pinModalEl = document.getElementById('pinSettingModal');
+  if (pinModalEl) {
+    pinModalEl.addEventListener('click', (e) => {
+      if (e.target === pinModalEl) pinModalEl.classList.add('hidden');
+    });
+  }
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && pinModalEl && !pinModalEl.classList.contains('hidden')) {
+      pinModalEl.classList.add('hidden');
+    }
+  });
+
+  // -----------------------------------------------------------------------
+  // 8. ĐỒNG BỘ KHI ĐĂNG NHẬP / ĐĂNG XUẤT / KHỞI CHẠY
+  // -----------------------------------------------------------------------
+  function syncPresenceAndMonitorOnAuthChange() {
+    const authUser = bridge.getCurrentAuthUser();
+    const isAdminNow = bridge.isAdminLoggedIn();
+
+    if (!isAdminNow && adminInspectingOwner) {
+      adminInspectingOwner = null;
+      updateInspectBannerUI();
+    }
+
+    if (authUser && authUser !== 'viewer' && !bridge.isInTrialRoomMode()) {
+      startMyPresenceForCurrentAuth();
+    } else {
+      stopMyPresence();
+    }
+
+    if (isAdminNow) {
+      attachAdminPresenceWatcher();
+      refreshAllTeacherSummaries();
+    } else {
+      detachAdminPresenceWatcher();
+    }
+    updateAdminTopBarOnlinePill();
+  }
+
+  window.addEventListener('nmq-auth-changed', syncPresenceAndMonitorOnAuthChange);
+
+  // Đồng bộ ngay lần đầu sau khi bootstrapV3 hoàn tất
+  setTimeout(syncPresenceAndMonitorOnAuthChange, 320);
 })();
 
   </script>
