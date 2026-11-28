@@ -4155,6 +4155,25 @@
         return container.scrollHeight || 400;
       }
 
+      // Căn giữa tuyệt đối Trận Chung Kết theo trung điểm của 2 trận Bán Kết (bất kể có bật Tranh Hạng 3 hay chênh chiều cao tỉ số)
+      if (roundCols.length >= 2) {
+        const semiCol = roundCols[roundCols.length - 2];
+        const semiBoxes = Array.from(semiCol.querySelectorAll('.athletes-pair-box'));
+        if (semiBoxes.length >= 2) {
+          const rS1 = semiBoxes[0].getBoundingClientRect();
+          const rS2 = semiBoxes[1].getBoundingClientRect();
+          const midSemiViewportY = ((rS1.top + rS1.height / 2) + (rS2.top + rS2.height / 2)) / 2;
+          const rWrap = finalMatchWrap.getBoundingClientRect();
+          const rBoxNow = finalBox.getBoundingClientRect();
+          const boxCenterOffset = ((rBoxNow.top + rBoxNow.height / 2) - rWrap.top) / scale;
+          const targetFinalTop = Math.max(0, ((midSemiViewportY - colTop) / scale) - boxCenterOffset);
+          finalMatchWrap.style.position = 'absolute';
+          finalMatchWrap.style.left = '0';
+          finalMatchWrap.style.right = '0';
+          finalMatchWrap.style.top = `${targetFinalTop.toFixed(2)}px`;
+        }
+      }
+
       const rFinalBox = finalBox.getBoundingClientRect();
       const rFinalCard = finalCard.getBoundingClientRect();
 
@@ -9693,66 +9712,10 @@
 
     const cRect = koContainer.getBoundingClientRect();
     if (cRect.width === 0 || cRect.height === 0) return;
-
-    const scale = currentZoomScale || 1;
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.setAttribute('class', 'gs-ko-svg absolute inset-0 pointer-events-none z-0');
-    svg.setAttribute('width', Math.ceil(koContainer.scrollWidth));
-    svg.setAttribute('height', Math.ceil(koContainer.scrollHeight));
-
-    const roundCols = koContainer.querySelectorAll('.round-col-item');
-    const getAnchor = (pairBox) => {
-      const card = pairBox.closest('.match-card-box') || pairBox;
-      const rCard = card.getBoundingClientRect();
-      const blueRow = pairBox.children[0];
-      const anchorY = blueRow
-        ? (blueRow.getBoundingClientRect().bottom - cRect.top) / scale
-        : ((pairBox.getBoundingClientRect().top - cRect.top) + pairBox.getBoundingClientRect().height / 2) / scale;
-      return { anchorY, leftX: (rCard.left - cRect.left) / scale, rightX: (rCard.right - cRect.left) / scale };
-    };
-
-    roundCols.forEach((col, rIdx) => {
-      const isLast = rIdx === roundCols.length - 1;
-      const boxes = Array.from(col.querySelectorAll('.athletes-pair-box')).filter(b => !b.closest('.gs-third-match-wrap'));
-      if (!isLast) {
-        const nextCol = roundCols[rIdx + 1];
-        const nextBoxes = Array.from(nextCol.querySelectorAll('.athletes-pair-box')).filter(b => !b.closest('.gs-third-match-wrap'));
-        for (let m = 0; m < boxes.length; m += 2) {
-          if (boxes[m] && boxes[m + 1] && nextBoxes[Math.floor(m / 2)]) {
-            const p1 = getAnchor(boxes[m]);
-            const p2 = getAnchor(boxes[m + 1]);
-            const pNext = getAnchor(nextBoxes[Math.floor(m / 2)]);
-            const xStart = Math.max(p1.rightX, p2.rightX);
-            const xEnd = pNext.leftX;
-            const xMid = (xStart + xEnd) / 2;
-            const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-            path.setAttribute('d', `M ${xStart} ${p1.anchorY} H ${xMid} V ${p2.anchorY} M ${xStart} ${p2.anchorY} H ${xMid} M ${xMid} ${pNext.anchorY} H ${xEnd}`);
-            path.setAttribute('stroke', '#94a3b8');
-            path.setAttribute('stroke-width', '2.5');
-            path.setAttribute('fill', 'none');
-            path.setAttribute('stroke-linecap', 'round');
-            svg.appendChild(path);
-          }
-        }
-      } else {
-        const finalBox = boxes[0];
-        const goldCard = koContainer.querySelector('.gs-gold-card');
-        if (finalBox && goldCard) {
-          const pF = getAnchor(finalBox);
-          const rG = goldCard.getBoundingClientRect();
-          const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
-          line.setAttribute('x1', pF.rightX);
-          line.setAttribute('y1', pF.anchorY);
-          line.setAttribute('x2', (rG.left - cRect.left) / scale);
-          line.setAttribute('y2', ((rG.top - cRect.top) + rG.height / 2) / scale);
-          line.setAttribute('stroke', '#eab308');
-          line.setAttribute('stroke-width', '3');
-          svg.appendChild(line);
-        }
-      }
-    });
-
-    koContainer.prepend(svg);
+    if (typeof window.__nmqRedrawV3KnockoutSVG === 'function') {
+      window.__nmqDrawStraightKnockoutFor?.(koContainer);
+      return;
+    }
   }
 
   function renderGroupStageView(cat) {
@@ -9924,7 +9887,7 @@
               : (m.isBye ? 'MIỄN VÒNG (BYE) • VÀO THẲNG' : (isFinal ? '★ TRẬN CHUNG KẾT' : `Trận ${m.mIndex + 1} • Chi tiết`));
 
             return `
-              <div class="${isThird ? 'gs-third-match-wrap mt-4 pt-3 border-t-2 border-dashed border-orange-300' : 'flex-1 flex flex-col justify-center py-2'}">
+              <div class="${isThird ? 'gs-third-match-wrap w-full z-20' : (isFinal ? 'gs-final-match-wrap flex-1 flex flex-col justify-center py-2 z-10' : 'flex-1 flex flex-col justify-center py-2')}" ${isThird ? 'style="position: absolute; top: 0; left: 0; right: 0;"' : ''}>
                 <div data-gs-ko-match-id="${m.id}" class="match-card-box gs-ko-match-card bg-white rounded-xl shadow-xs hover:shadow-md ${borderCls} cursor-pointer transition-all relative z-10">
                   <div class="${headerCls} px-2.5 py-1 text-[10px] font-black flex items-center justify-between uppercase border-b rounded-t-xl">
                     <span>${headerLabel}</span>
@@ -9961,10 +9924,11 @@
             `;
           }).join('');
 
+          const v2MinBody = (rIdx === 0 && rd.length <= 2) ? 'style="min-height: 290px;"' : '';
           return `
             <div class="round-col-item flex flex-col shrink-0 z-10">
               <div class="h-8 mb-3 flex items-center justify-center text-xs font-extrabold uppercase tracking-wider text-slate-700 bg-slate-200 border border-slate-300 rounded-lg">${escapeHtml(rTitle)}</div>
-              <div class="flex-1 flex flex-col justify-around">${cardsHtml}</div>
+              <div class="gs-round-body flex-1 flex flex-col justify-around relative" ${v2MinBody}>${cardsHtml}</div>
             </div>
           `;
         }).join('');
@@ -9990,20 +9954,26 @@
                 ${colsHtml}
                 <div class="gs-champ-col flex flex-col shrink-0 z-10">
                   <div class="h-8 mb-3 flex items-center justify-center text-xs font-black uppercase tracking-wider text-yellow-900 bg-yellow-300 border border-yellow-400 rounded-lg">🏆 Hạng 1 - 2 - 3</div>
-                  <div class="flex-1 flex flex-col justify-center gap-3">
-                    <div class="gs-gold-card bg-gradient-to-br from-yellow-50 via-amber-50 to-orange-100 rounded-2xl shadow border-2 border-yellow-400 p-3.5 text-center">
-                      <div class="text-[10px] font-black text-yellow-700 uppercase">🥇 Hạng Nhất (HCV)</div>
-                      <div class="text-base font-black text-slate-900 mt-1">${escapeHtml(ko.gold ? ko.gold.name : '???')}</div>
-                      <div class="text-xs font-bold text-amber-800 mt-1">${escapeHtml(ko.gold ? (ko.gold.unit || '---') : 'Chờ Chung kết')}</div>
+                  <div class="gs-champ-body flex-1 relative">
+                    <div class="gs-gold-wrap w-full z-20" style="position: absolute; top: 0; left: 0; right: 0;">
+                      <div class="gs-gold-card bg-gradient-to-br from-yellow-50 via-amber-50 to-orange-100 rounded-2xl shadow border-2 border-yellow-400 p-3.5 text-center">
+                        <div class="text-[10px] font-black text-yellow-700 uppercase">🥇 Hạng Nhất (HCV)</div>
+                        <div class="text-base font-black text-slate-900 mt-1">${escapeHtml(ko.gold ? ko.gold.name : '???')}</div>
+                        <div class="text-xs font-bold text-amber-800 mt-1">${escapeHtml(ko.gold ? (ko.gold.unit || '---') : 'Chờ Chung kết')}</div>
+                      </div>
                     </div>
-                    <div class="bg-gradient-to-br from-slate-50 via-gray-100 to-slate-200 rounded-2xl shadow border-2 border-slate-400 p-3.5 text-center">
-                      <div class="text-[10px] font-black text-slate-600 uppercase">🥈 Hạng Nhì (HCB)</div>
-                      <div class="text-base font-black text-slate-900 mt-1">${escapeHtml(ko.silver ? ko.silver.name : '???')}</div>
-                      <div class="text-xs font-bold text-slate-600 mt-1">${escapeHtml(ko.silver ? (ko.silver.unit || '---') : 'Chờ Chung kết')}</div>
+                    <div class="gs-silver-wrap w-full z-20" style="position: absolute; top: 0; left: 0; right: 0;">
+                      <div class="gs-silver-card bg-gradient-to-br from-slate-50 via-gray-100 to-slate-200 rounded-2xl shadow border-2 border-slate-400 p-3.5 text-center">
+                        <div class="text-[10px] font-black text-slate-600 uppercase">🥈 Hạng Nhì (HCB)</div>
+                        <div class="text-base font-black text-slate-900 mt-1">${escapeHtml(ko.silver ? ko.silver.name : '???')}</div>
+                        <div class="text-xs font-bold text-slate-600 mt-1">${escapeHtml(ko.silver ? (ko.silver.unit || '---') : 'Chờ Chung kết')}</div>
+                      </div>
                     </div>
-                    <div class="bg-gradient-to-br from-orange-50 via-amber-50/80 to-orange-100 rounded-2xl shadow border-2 ${cat.hasThirdPlaceMatch ? 'border-orange-400' : 'border-dashed border-orange-300'} p-3.5 text-center">
-                      <div class="text-[10px] font-black text-orange-800 uppercase mb-1">🥉 ${cat.hasThirdPlaceMatch ? 'Hạng Ba (Thắng Tranh H3)' : 'Đồng Hạng Ba (2 HCĐ)'}</div>
-                      ${bronzeLines}
+                    <div class="gs-bronze-wrap w-full z-20" style="position: absolute; top: 0; left: 0; right: 0;">
+                      <div class="gs-bronze-card bg-gradient-to-br from-orange-50 via-amber-50/80 to-orange-100 rounded-2xl shadow border-2 ${cat.hasThirdPlaceMatch ? 'border-orange-400' : 'border-dashed border-orange-300'} p-3.5 text-center">
+                        <div class="text-[10px] font-black text-orange-800 uppercase mb-1">🥉 ${cat.hasThirdPlaceMatch ? 'Hạng Ba (Thắng Tranh H3)' : 'Đồng Hạng Ba (2 HCĐ)'}</div>
+                        ${bronzeLines}
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -11561,10 +11531,20 @@
       overflow: hidden;
       box-shadow: 0 2px 10px rgba(15, 23, 42, 0.06);
     }
+    .gs-split-panel.hidden {
+      display: none !important;
+    }
+    .gs-split-panel.gs-panel-expanded {
+      width: 100% !important;
+    }
     @media (min-width: 1280px) {
       .gs-split-scroll-body {
         max-height: calc(100vh - 255px);
         overflow-y: auto;
+      }
+      .gs-panel-expanded .gs-split-scroll-body {
+        max-height: calc(100vh - 200px) !important;
+        min-height: calc(100vh - 250px);
       }
     }
     .gs-finals-locked-card {
@@ -11576,7 +11556,7 @@
       box-shadow: none !important;
     }
 
-    /* Cây sơ đồ vòng trong gọn đẹp trong cột phải */
+    /* Cây sơ đồ vòng trong gọn đẹp trong cột phải (chế độ chia đôi) */
     .gs-split-knockout .round-col-item {
       width: 248px !important;
       min-width: 248px !important;
@@ -11586,6 +11566,30 @@
       width: 224px !important;
       min-width: 224px !important;
       max-width: 224px !important;
+    }
+
+    /* Cây sơ đồ vòng trong khi Mở Rộng toàn màn hình: tận dụng tối đa 100% chiều ngang & chiều cao */
+    .gs-split-knockout.gs-knockout-expanded {
+      width: 100% !important;
+      min-width: max-content;
+      gap: 2.25rem !important;
+      justify-content: space-between;
+      padding: 0.5rem 0.75rem;
+    }
+    .gs-split-knockout.gs-knockout-expanded .round-col-item {
+      width: auto !important;
+      min-width: 268px !important;
+      max-width: 370px !important;
+      flex: 1 1 285px !important;
+    }
+    .gs-split-knockout.gs-knockout-expanded .gs-champ-col {
+      width: auto !important;
+      min-width: 248px !important;
+      max-width: 320px !important;
+      flex: 0.9 1 265px !important;
+    }
+    .gs-split-knockout.gs-knockout-expanded .v3-ko-card .athletes-pair-box > div {
+      padding: 0.55rem 0.7rem !important;
     }
 
     @media print {
@@ -12851,23 +12855,133 @@
   function drawV3SplitKnockoutSVG(koContainer) {
     if (!koContainer) return;
     koContainer.querySelector('.gs-ko-svg')?.remove();
-    const cRect = koContainer.getBoundingClientRect();
-    if (cRect.width === 0 || cRect.height === 0) return;
+    koContainer.style.paddingBottom = '';
+
+    const initRect = koContainer.getBoundingClientRect();
+    if (initRect.width === 0 || initRect.height === 0) return;
 
     const scale = currentZoomScale || 1;
+    const roundCols = Array.from(koContainer.querySelectorAll('.round-col-item'));
+    if (roundCols.length === 0) return;
+
+    const getBoxAnchorViewportY = (pairBox) => {
+      const blueRow = pairBox?.children?.[0];
+      if (blueRow) return blueRow.getBoundingClientRect().bottom;
+      const r = pairBox.getBoundingClientRect();
+      return r.top + (r.height / 2);
+    };
+
+    // 1. Căn giữa tuyệt đối Trận Chung Kết theo trung điểm của 2 trận Bán Kết (bất kể có bật Tranh Hạng 3 hay không)
+    const finalCol = roundCols[roundCols.length - 1];
+    const finalBody = finalCol?.querySelector('.gs-round-body');
+    const finalWrap = finalBody?.querySelector('.gs-final-match-wrap');
+    const thirdWrap = finalBody?.querySelector('.gs-third-match-wrap');
+    const champBody = koContainer.querySelector('.gs-champ-body');
+    const goldWrap = champBody?.querySelector('.gs-gold-wrap');
+    const silverWrap = champBody?.querySelector('.gs-silver-wrap');
+    const bronzeWrap = champBody?.querySelector('.gs-bronze-wrap');
+
+    if (finalBody && finalWrap) {
+      const finalBox = finalWrap.querySelector('.athletes-pair-box');
+      if (roundCols.length >= 2 && finalBox) {
+        const semiCol = roundCols[roundCols.length - 2];
+        const semiBoxes = Array.from(semiCol.querySelectorAll('.athletes-pair-box'))
+          .filter(b => !b.closest('.gs-third-match-wrap'));
+        if (semiBoxes.length >= 2) {
+          const yS1 = getBoxAnchorViewportY(semiBoxes[0]);
+          const yS2 = getBoxAnchorViewportY(semiBoxes[1]);
+          const midSemiViewportY = (yS1 + yS2) / 2;
+
+          const fBodyRect = finalBody.getBoundingClientRect();
+          const fWrapRect = finalWrap.getBoundingClientRect();
+          const fAnchorOffset = (getBoxAnchorViewportY(finalBox) - fWrapRect.top) / scale;
+          const targetFinalTop = Math.max(0, ((midSemiViewportY - fBodyRect.top) / scale) - fAnchorOffset);
+
+          finalWrap.style.position = 'absolute';
+          finalWrap.style.left = '0';
+          finalWrap.style.right = '0';
+          finalWrap.style.top = `${targetFinalTop.toFixed(2)}px`;
+        }
+      }
+    }
+
+    // 2. Căn Hạng Nhất (HCV) ngang hàng tuyệt đối với Trận Chung Kết; Hạng 2 & Hạng 3 luôn nằm bên dưới;
+    //    nếu có Tranh Hạng 3 thì đặt bên dưới Chung Kết và căn ngang hàng tuyệt đối với Hạng 3!
+    if (finalBody && finalWrap && champBody && goldWrap && silverWrap && bronzeWrap) {
+      const finalBox = finalWrap.querySelector('.athletes-pair-box');
+      const finalCard = finalWrap.querySelector('.match-card-box') || finalWrap;
+      if (finalBox && finalCard) {
+        const fBodyRect = finalBody.getBoundingClientRect();
+        const cBodyRect = champBody.getBoundingClientRect();
+        const yFinalViewport = getBoxAnchorViewportY(finalBox);
+        const yFinalInChamp = (yFinalViewport - cBodyRect.top) / scale;
+        const finalCardBottomInFinal = (finalCard.getBoundingClientRect().bottom - fBodyRect.top) / scale;
+
+        const goldH = goldWrap.offsetHeight;
+        const silverH = silverWrap.offsetHeight;
+        const bronzeH = bronzeWrap.offsetHeight;
+        const medalGap = 14;
+
+        // Hạng 1 ngang tâm Trận Chung Kết
+        const goldTop = Math.max(0, yFinalInChamp - (goldH / 2));
+        const goldBottom = goldTop + goldH;
+
+        // Hạng 2 và Hạng 3 luôn nằm bên dưới Hạng 1
+        let silverTop = goldBottom + medalGap;
+        let bronzeTop = silverTop + silverH + medalGap;
+        let thirdTop = 0;
+
+        if (thirdWrap) {
+          const thirdBox = thirdWrap.querySelector('.athletes-pair-box');
+          const tWrapRect = thirdWrap.getBoundingClientRect();
+          const thirdAnchorOffset = thirdBox
+            ? (getBoxAnchorViewportY(thirdBox) - tWrapRect.top) / scale
+            : (thirdWrap.offsetHeight / 2);
+
+          const bodyDelta = (cBodyRect.top - fBodyRect.top) / scale;
+          const minThirdTop = finalCardBottomInFinal + 24;
+          const minBronzeCenterInChamp = (minThirdTop + thirdAnchorOffset) - bodyDelta;
+          const defaultBronzeCenterInChamp = bronzeTop + (bronzeH / 2);
+
+          const targetBronzeCenterInChamp = Math.max(defaultBronzeCenterInChamp, minBronzeCenterInChamp);
+          bronzeTop = targetBronzeCenterInChamp - (bronzeH / 2);
+          thirdTop = (targetBronzeCenterInChamp + bodyDelta) - thirdAnchorOffset;
+
+          // Căn Hạng 2 cân đối giữa đáy Hạng 1 và đỉnh Hạng 3
+          silverTop = goldBottom + ((bronzeTop - goldBottom - silverH) / 2);
+
+          thirdWrap.style.position = 'absolute';
+          thirdWrap.style.left = '0';
+          thirdWrap.style.right = '0';
+          thirdWrap.style.top = `${thirdTop.toFixed(2)}px`;
+        }
+
+        goldWrap.style.top = `${goldTop.toFixed(2)}px`;
+        silverWrap.style.top = `${silverTop.toFixed(2)}px`;
+        bronzeWrap.style.top = `${bronzeTop.toFixed(2)}px`;
+
+        const treeBodyH = roundCols[0].querySelector('.gs-round-body')?.offsetHeight || 260;
+        const maxBottom = Math.max(
+          treeBodyH,
+          bronzeTop + bronzeH,
+          thirdWrap ? (thirdTop + thirdWrap.offsetHeight) : 0
+        );
+        const extraBottom = Math.max(0, Math.ceil(maxBottom - treeBodyH));
+        koContainer.style.paddingBottom = `${extraBottom + 20}px`;
+      }
+    }
+
+    // 3. Đo lại tọa độ sau khi đã căn chỉnh xong & vẽ đường nối SVG thẳng 100% (không bao giờ xéo)
+    const cRect = koContainer.getBoundingClientRect();
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     svg.setAttribute('class', 'gs-ko-svg absolute inset-0 pointer-events-none z-0');
     svg.setAttribute('width', Math.ceil(koContainer.scrollWidth));
     svg.setAttribute('height', Math.ceil(koContainer.scrollHeight));
 
-    const roundCols = koContainer.querySelectorAll('.round-col-item');
     const getAnchor = (pairBox) => {
       const card = pairBox.closest('.match-card-box') || pairBox;
       const rCard = card.getBoundingClientRect();
-      const blueRow = pairBox.children[0];
-      const anchorY = blueRow
-        ? (blueRow.getBoundingClientRect().bottom - cRect.top) / scale
-        : ((pairBox.getBoundingClientRect().top - cRect.top) + pairBox.getBoundingClientRect().height / 2) / scale;
+      const anchorY = (getBoxAnchorViewportY(pairBox) - cRect.top) / scale;
       return { anchorY, leftX: (rCard.left - cRect.left) / scale, rightX: (rCard.right - cRect.left) / scale };
     };
 
@@ -12895,19 +13009,40 @@
           }
         }
       } else {
+        // Đường nối thẳng ngang tuyệt đối từ Trận Chung Kết -> Hạng Nhất (HCV)
         const finalBox = boxes[0];
         const goldCard = koContainer.querySelector('.gs-gold-card');
         if (finalBox && goldCard) {
           const pF = getAnchor(finalBox);
           const rG = goldCard.getBoundingClientRect();
+          const yStraight = pF.anchorY;
           const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
           line.setAttribute('x1', pF.rightX);
-          line.setAttribute('y1', pF.anchorY);
+          line.setAttribute('y1', yStraight);
           line.setAttribute('x2', (rG.left - cRect.left) / scale);
-          line.setAttribute('y2', ((rG.top - cRect.top) + rG.height / 2) / scale);
+          line.setAttribute('y2', yStraight);
           line.setAttribute('stroke', '#eab308');
           line.setAttribute('stroke-width', '3');
           svg.appendChild(line);
+        }
+
+        // Đường nối thẳng ngang tuyệt đối từ Trận Tranh Hạng 3 -> Hạng Ba (HCĐ)
+        if (thirdWrap) {
+          const thirdBox = thirdWrap.querySelector('.athletes-pair-box');
+          const bronzeCard = koContainer.querySelector('.gs-bronze-card');
+          if (thirdBox && bronzeCard) {
+            const pT = getAnchor(thirdBox);
+            const rB = bronzeCard.getBoundingClientRect();
+            const yThirdStraight = pT.anchorY;
+            const line3 = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+            line3.setAttribute('x1', pT.rightX);
+            line3.setAttribute('y1', yThirdStraight);
+            line3.setAttribute('x2', (rB.left - cRect.left) / scale);
+            line3.setAttribute('y2', yThirdStraight);
+            line3.setAttribute('stroke', '#fb923c');
+            line3.setAttribute('stroke-width', '3');
+            svg.appendChild(line3);
+          }
         }
       }
     });
@@ -12939,18 +13074,21 @@
     const remainingGroupMatches = Math.max(0, gs.totalGroupMatches - gs.completedGroupMatches);
     const isFinalsLocked = !gs.allGroupsCompleted;
 
-    // Thanh điều khiển gọn trên đầu: Chia đôi 2 bên (mặc định) | Phóng rộng Vòng bảng | Phóng rộng Vòng trong
+    // Thanh điều khiển gọn trên đầu: Chia đôi 2 bên (mặc định) | Mở rộng Vòng bảng | Mở rộng Vòng trong
+    const isGroupsExpanded = splitLayoutMode === 'groups_wide';
+    const isFinalsExpanded = splitLayoutMode === 'finals_wide';
+
     const topControlsHtml = `
       <div class="gs-split-top-controls bg-slate-900 text-white rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2 shadow-sm">
         <div class="flex flex-wrap items-center gap-1.5">
           <button type="button" data-split-mode="split" class="gs-split-mode-btn py-1 px-3 rounded-lg text-xs font-black transition-all cursor-pointer ${splitLayoutMode === 'split' ? 'bg-amber-500 text-slate-950 shadow' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}">
             ◫ Chia Đôi 2 Bên (Vòng Bảng | Vòng Trong)
           </button>
-          <button type="button" data-split-mode="groups_wide" class="gs-split-mode-btn py-1 px-2.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${splitLayoutMode === 'groups_wide' ? 'bg-emerald-500 text-slate-950 shadow' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}">
-            ⤢ Phóng Rộng Vòng Bảng
+          <button type="button" data-split-mode="groups_wide" class="gs-split-mode-btn py-1 px-2.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${isGroupsExpanded ? 'bg-emerald-500 text-slate-950 shadow' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}">
+            ⤢ Mở Rộng Vòng Bảng
           </button>
-          <button type="button" data-split-mode="finals_wide" class="gs-split-mode-btn py-1 px-2.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${splitLayoutMode === 'finals_wide' ? 'bg-sky-500 text-slate-950 shadow' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}">
-            ⤢ Phóng Rộng Vòng Trong
+          <button type="button" data-split-mode="finals_wide" class="gs-split-mode-btn py-1 px-2.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${isFinalsExpanded ? 'bg-sky-500 text-slate-950 shadow' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}">
+            ⤢ Mở Rộng Vòng Trong
           </button>
         </div>
 
@@ -13049,15 +13187,28 @@
       `;
     };
 
-    // === CỘT TRÁI: VÒNG BẢNG ===
+    // === CỘT TRÁI: VÒNG BẢNG (CHỈ RENDER KHI KHÔNG MỞ RỘNG VÒNG TRONG) ===
     const visibleGroups = v3GroupFilterLetter === 'ALL' ? gs.groups : gs.groups.filter(g => g.letter === v3GroupFilterLetter);
-    const groupCardsGridCols = splitLayoutMode === 'groups_wide' ? (visibleGroups.length >= 3 ? 'grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3' : (visibleGroups.length === 2 ? 'grid-cols-1 lg:grid-cols-2' : 'grid-cols-1')) : 'grid-cols-1';
+    const isSingleGroupExpanded = isGroupsExpanded && visibleGroups.length === 1;
+    const groupCardsGridCols = isGroupsExpanded
+      ? (visibleGroups.length === 1
+          ? 'grid-cols-1'
+          : (visibleGroups.length === 2 || visibleGroups.length === 4
+              ? 'grid-cols-1 lg:grid-cols-2'
+              : 'grid-cols-1 lg:grid-cols-2 xl:grid-cols-3'))
+      : 'grid-cols-1';
 
-    const leftGroupsHtml = `
-      <div class="gs-split-panel border-2 border-slate-200 ${splitLayoutMode === 'finals_wide' ? 'hidden' : (splitLayoutMode === 'groups_wide' ? 'xl:col-span-12' : 'xl:col-span-6')}">
+    const innerRoundsColsClass = isSingleGroupExpanded
+      ? 'grid-cols-1 sm:grid-cols-2 2xl:grid-cols-3'
+      : (isGroupsExpanded && (visibleGroups.length === 2 || visibleGroups.length === 4)
+          ? 'grid-cols-1 sm:grid-cols-2 2xl:grid-cols-3'
+          : 'grid-cols-1 sm:grid-cols-2');
+
+    const leftGroupsHtml = isFinalsExpanded ? '' : `
+      <div class="gs-split-panel border-2 border-slate-200 ${isGroupsExpanded ? 'gs-panel-expanded' : 'xl:col-span-6'}">
         <div class="px-3.5 py-2.5 bg-gradient-to-r from-slate-900 via-slate-800 to-slate-900 text-white flex flex-wrap items-center justify-between gap-2 shrink-0">
           <div class="flex items-center gap-2">
-            <span class="px-2 py-0.5 rounded-md bg-emerald-500 text-slate-950 font-black text-[11px] uppercase">BÊN 1</span>
+            <span class="px-2 py-0.5 rounded-md bg-emerald-500 text-slate-950 font-black text-[11px] uppercase">${isGroupsExpanded ? 'MỞ RỘNG' : 'BÊN 1'}</span>
             <h3 class="text-xs sm:text-sm font-black uppercase tracking-wider text-white">📋 VÒNG BẢNG (${cfg.numGroups} Bảng • Đấu Vòng Tròn)</h3>
           </div>
           <div class="flex flex-wrap items-center gap-1">
@@ -13070,8 +13221,8 @@
           </div>
         </div>
 
-        <div class="gs-split-scroll-body bracket-scrollbar p-3 bg-slate-50/70">
-          <div class="grid ${groupCardsGridCols} gap-3.5">
+        <div class="gs-split-scroll-body bracket-scrollbar p-3 sm:p-3.5 bg-slate-50/70">
+          <div class="grid ${groupCardsGridCols} gap-3.5 items-start">
             ${visibleGroups.map(g => `
               <div class="bg-white border border-slate-200 rounded-xl shadow-2xs overflow-hidden">
                 <div class="px-3 py-2 bg-slate-800 text-white flex items-center justify-between gap-2">
@@ -13084,19 +13235,38 @@
                   </span>
                 </div>
 
-                ${buildStandingsHtml(g.rr.standings, true, g.letter)}
-
-                <div class="p-2.5 border-t border-slate-200 bg-slate-50/70">
-                  <div class="grid grid-cols-1 sm:grid-cols-2 ${splitLayoutMode === 'groups_wide' && visibleGroups.length === 1 ? 'xl:grid-cols-3' : ''} gap-2">
-                    ${g.rr.rounds.map(rd => `
-                      <div class="bg-white border border-slate-200/90 rounded-lg p-2 space-y-1.5">
-                        <div class="text-[10px] font-black uppercase text-center text-slate-600 bg-slate-100 rounded py-0.5">${escapeHtml(rd.title)} • Bảng ${g.letter}</div>
-                        ${rd.matches.map(m => buildMatchMiniCard(m, false, 'data-v3-grp-match')).join('')}
-                        ${rd.byePlayer ? `<div class="px-2 py-1 rounded bg-amber-50 border border-amber-200 text-[10px] font-bold text-amber-800">⏸️ Nghỉ: ${escapeHtml(rd.byePlayer.name)}</div>` : ''}
+                ${isSingleGroupExpanded ? `
+                  <div class="grid grid-cols-1 xl:grid-cols-12 items-start">
+                    <div class="xl:col-span-5 border-b xl:border-b-0 xl:border-r border-slate-200 bg-white">
+                      ${buildStandingsHtml(g.rr.standings, true, g.letter)}
+                    </div>
+                    <div class="xl:col-span-7 p-3 bg-slate-50/70">
+                      <div class="grid ${innerRoundsColsClass} gap-2.5">
+                        ${g.rr.rounds.map(rd => `
+                          <div class="bg-white border border-slate-200/90 rounded-lg p-2 space-y-1.5">
+                            <div class="text-[10px] font-black uppercase text-center text-slate-600 bg-slate-100 rounded py-0.5">${escapeHtml(rd.title)} • Bảng ${g.letter}</div>
+                            ${rd.matches.map(m => buildMatchMiniCard(m, false, 'data-v3-grp-match')).join('')}
+                            ${rd.byePlayer ? `<div class="px-2 py-1 rounded bg-amber-50 border border-amber-200 text-[10px] font-bold text-amber-800">⏸️ Nghỉ: ${escapeHtml(rd.byePlayer.name)}</div>` : ''}
+                          </div>
+                        `).join('')}
                       </div>
-                    `).join('')}
+                    </div>
                   </div>
-                </div>
+                ` : `
+                  ${buildStandingsHtml(g.rr.standings, true, g.letter)}
+
+                  <div class="p-2.5 border-t border-slate-200 bg-slate-50/70">
+                    <div class="grid ${innerRoundsColsClass} gap-2">
+                      ${g.rr.rounds.map(rd => `
+                        <div class="bg-white border border-slate-200/90 rounded-lg p-2 space-y-1.5">
+                          <div class="text-[10px] font-black uppercase text-center text-slate-600 bg-slate-100 rounded py-0.5">${escapeHtml(rd.title)} • Bảng ${g.letter}</div>
+                          ${rd.matches.map(m => buildMatchMiniCard(m, false, 'data-v3-grp-match')).join('')}
+                          ${rd.byePlayer ? `<div class="px-2 py-1 rounded bg-amber-50 border border-amber-200 text-[10px] font-bold text-amber-800">⏸️ Nghỉ: ${escapeHtml(rd.byePlayer.name)}</div>` : ''}
+                        </div>
+                      `).join('')}
+                    </div>
+                  </div>
+                `}
               </div>
             `).join('')}
           </div>
@@ -13131,7 +13301,7 @@
             : (isThird ? '🥉 TRANH HẠNG 3' : (m.isBye ? 'MIỄN VÒNG (BYE)' : (isFinal ? '★ CHUNG KẾT' : `Trận ${m.mIndex + 1} • Nhập KQ`)));
 
           return `
-            <div class="${isThird ? 'gs-third-match-wrap mt-3 pt-2.5 border-t-2 border-dashed border-orange-300' : 'flex-1 flex flex-col justify-center py-1.5'}">
+            <div class="${isThird ? 'gs-third-match-wrap w-full z-20' : (isFinal ? 'gs-final-match-wrap flex-1 flex flex-col justify-center py-1.5 z-10' : 'flex-1 flex flex-col justify-center py-1.5')}" ${isThird ? 'style="position: absolute; top: 0; left: 0; right: 0;"' : ''}>
               <div data-v3-ko-match="${m.id}" class="match-card-box v3-ko-card bg-white rounded-xl shadow-2xs ${borderCls} ${isFinalsLocked ? 'gs-finals-locked-card' : 'hover:border-blue-400 hover:shadow-md cursor-pointer'} transition-all relative z-10">
                 <div class="${hdrCls} px-2.5 py-1 text-[9.5px] font-black flex items-center justify-between uppercase border-b rounded-t-xl">
                   <span>${hdrText}</span>
@@ -13159,10 +13329,11 @@
           `;
         }).join('');
 
+        const minBodyStyle = (rIdx === 0 && rd.length <= 2) ? 'style="min-height: 290px;"' : '';
         return `
           <div class="round-col-item flex flex-col shrink-0 z-10">
             <div class="h-7 mb-2.5 flex items-center justify-center text-[11px] font-extrabold uppercase tracking-wider text-slate-700 bg-slate-200 border border-slate-300 rounded-lg">${escapeHtml(rTitle)}</div>
-            <div class="flex-1 flex flex-col justify-around">${cardsHtml}</div>
+            <div class="gs-round-body flex-1 flex flex-col justify-around relative" ${minBodyStyle}>${cardsHtml}</div>
           </div>
         `;
       }).join('');
@@ -13172,25 +13343,31 @@
         : `<div class="text-[11px] font-bold text-orange-800/80">${cat.hasThirdPlaceMatch ? 'Chờ Tranh H3' : 'Chờ Bán kết'}</div>`;
 
       finalsInnerBodyHtml = `
-        <div class="overflow-x-auto bracket-scrollbar pb-2">
-          <div id="v3SplitKnockoutStage" class="gs-split-knockout flex items-stretch gap-6 min-w-max relative py-1">
+        <div class="overflow-x-auto bracket-scrollbar pb-2 w-full">
+          <div id="v3SplitKnockoutStage" class="gs-split-knockout ${isFinalsExpanded ? 'gs-knockout-expanded' : ''} flex items-stretch gap-6 min-w-max relative py-1">
             ${colsHtml}
             <div class="gs-champ-col flex flex-col shrink-0 z-10">
               <div class="h-7 mb-2.5 flex items-center justify-center text-[11px] font-black uppercase tracking-wider text-yellow-900 bg-yellow-300 border border-yellow-400 rounded-lg">🏆 Hạng 1 - 2 - 3</div>
-              <div class="flex-1 flex flex-col justify-center gap-2.5">
-                <div class="gs-gold-card bg-gradient-to-br from-yellow-50 via-amber-50 to-orange-100 rounded-xl shadow border-2 border-yellow-400 p-3 text-center">
-                  <div class="text-[9.5px] font-black text-yellow-700 uppercase">🥇 Hạng Nhất (HCV)</div>
-                  <div class="text-sm font-black text-slate-900 mt-0.5">${escapeHtml(ko.gold ? ko.gold.name : '???')}</div>
-                  <div class="text-[10.5px] font-bold text-amber-800">${escapeHtml(ko.gold ? (ko.gold.unit || '---') : 'Chờ Chung kết')}</div>
+              <div class="gs-champ-body flex-1 relative">
+                <div class="gs-gold-wrap w-full z-20" style="position: absolute; top: 0; left: 0; right: 0;">
+                  <div class="gs-gold-card bg-gradient-to-br from-yellow-50 via-amber-50 to-orange-100 rounded-xl shadow border-2 border-yellow-400 p-3 text-center">
+                    <div class="text-[9.5px] font-black text-yellow-700 uppercase">🥇 Hạng Nhất (HCV)</div>
+                    <div class="text-sm font-black text-slate-900 mt-0.5">${escapeHtml(ko.gold ? ko.gold.name : '???')}</div>
+                    <div class="text-[10.5px] font-bold text-amber-800">${escapeHtml(ko.gold ? (ko.gold.unit || '---') : 'Chờ Chung kết')}</div>
+                  </div>
                 </div>
-                <div class="bg-gradient-to-br from-slate-50 via-gray-100 to-slate-200 rounded-xl shadow border-2 border-slate-400 p-3 text-center">
-                  <div class="text-[9.5px] font-black text-slate-600 uppercase">🥈 Hạng Nhì (HCB)</div>
-                  <div class="text-sm font-black text-slate-900 mt-0.5">${escapeHtml(ko.silver ? ko.silver.name : '???')}</div>
-                  <div class="text-[10.5px] font-bold text-slate-600">${escapeHtml(ko.silver ? (ko.silver.unit || '---') : 'Chờ Chung kết')}</div>
+                <div class="gs-silver-wrap w-full z-20" style="position: absolute; top: 0; left: 0; right: 0;">
+                  <div class="gs-silver-card bg-gradient-to-br from-slate-50 via-gray-100 to-slate-200 rounded-xl shadow border-2 border-slate-400 p-3 text-center">
+                    <div class="text-[9.5px] font-black text-slate-600 uppercase">🥈 Hạng Nhì (HCB)</div>
+                    <div class="text-sm font-black text-slate-900 mt-0.5">${escapeHtml(ko.silver ? ko.silver.name : '???')}</div>
+                    <div class="text-[10.5px] font-bold text-slate-600">${escapeHtml(ko.silver ? (ko.silver.unit || '---') : 'Chờ Chung kết')}</div>
+                  </div>
                 </div>
-                <div class="bg-gradient-to-br from-orange-50 via-amber-50/80 to-orange-100 rounded-xl shadow border-2 ${cat.hasThirdPlaceMatch ? 'border-orange-400' : 'border-dashed border-orange-300'} p-3 text-center">
-                  <div class="text-[9.5px] font-black text-orange-800 uppercase mb-0.5">🥉 ${cat.hasThirdPlaceMatch ? 'Hạng Ba (HCĐ)' : 'Đồng Hạng Ba'}</div>
-                  ${bronzeLines}
+                <div class="gs-bronze-wrap w-full z-20" style="position: absolute; top: 0; left: 0; right: 0;">
+                  <div class="gs-bronze-card bg-gradient-to-br from-orange-50 via-amber-50/80 to-orange-100 rounded-xl shadow border-2 ${cat.hasThirdPlaceMatch ? 'border-orange-400' : 'border-dashed border-orange-300'} p-3 text-center">
+                    <div class="text-[9.5px] font-black text-orange-800 uppercase mb-0.5">🥉 ${cat.hasThirdPlaceMatch ? 'Hạng Ba (HCĐ)' : 'Đồng Hạng Ba'}</div>
+                    ${bronzeLines}
+                  </div>
                 </div>
               </div>
             </div>
@@ -13199,7 +13376,22 @@
       `;
     } else if (gs.finalsRoundRobin) {
       const frr = gs.finalsRoundRobin;
-      finalsInnerBodyHtml = `
+      finalsInnerBodyHtml = isFinalsExpanded ? `
+        <div class="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
+          <div class="xl:col-span-5 bg-white border border-slate-200 rounded-xl overflow-hidden shadow-2xs">
+            <div class="px-3.5 py-2 bg-slate-800 text-emerald-300 text-xs font-black uppercase">📊 Bảng Xếp Hạng Vòng Tròn Chung Kết</div>
+            ${buildStandingsHtml(frr.standings, false, '')}
+          </div>
+          <div class="xl:col-span-7 grid grid-cols-1 sm:grid-cols-2 2xl:grid-cols-3 gap-3">
+            ${frr.rounds.map(rd => `
+              <div class="bg-white border border-slate-200 rounded-xl p-2.5 space-y-2 shadow-2xs">
+                <div class="text-[10.5px] font-black uppercase text-center text-slate-700 bg-slate-100 rounded py-1">${escapeHtml(rd.title)} Chung Kết</div>
+                ${rd.matches.map(m => buildMatchMiniCard(m, isFinalsLocked, 'data-v3-frr-match')).join('')}
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      ` : `
         <div class="space-y-3">
           <div class="bg-white border border-slate-200 rounded-xl overflow-hidden">
             <div class="px-3 py-1.5 bg-slate-800 text-emerald-300 text-[11px] font-black uppercase">📊 Bảng Xếp Hạng Vòng Tròn Chung Kết</div>
@@ -13217,11 +13409,11 @@
       `;
     }
 
-    const rightFinalsHtml = `
-      <div class="gs-split-panel border-2 ${isFinalsLocked ? 'border-slate-300' : 'border-sky-400'} ${splitLayoutMode === 'groups_wide' ? 'hidden' : (splitLayoutMode === 'finals_wide' ? 'xl:col-span-12' : 'xl:col-span-6')}">
+    const rightFinalsHtml = isGroupsExpanded ? '' : `
+      <div class="gs-split-panel border-2 ${isFinalsLocked ? 'border-slate-300' : 'border-sky-400'} ${isFinalsExpanded ? 'gs-panel-expanded' : 'xl:col-span-6'}">
         <div class="px-3.5 py-2.5 bg-gradient-to-r ${isFinalsLocked ? 'from-slate-800 via-slate-700 to-slate-800' : 'from-sky-900 via-blue-900 to-indigo-900'} text-white flex flex-wrap items-center justify-between gap-2 shrink-0">
           <div class="flex items-center gap-2">
-            <span class="px-2 py-0.5 rounded-md ${isFinalsLocked ? 'bg-rose-500 text-white' : 'bg-amber-400 text-slate-950'} font-black text-[11px] uppercase">BÊN 2</span>
+            <span class="px-2 py-0.5 rounded-md ${isFinalsLocked ? 'bg-rose-500 text-white' : 'bg-amber-400 text-slate-950'} font-black text-[11px] uppercase">${isFinalsExpanded ? 'MỞ RỘNG' : 'BÊN 2'}</span>
             <h3 class="text-xs sm:text-sm font-black uppercase tracking-wider text-white">
               🏆 VÒNG TRONG (${cfg.advancementFormat === 'knockout' ? 'Loại Trực Tiếp' : 'Vòng Tròn CK'})
             </h3>
@@ -13243,21 +13435,25 @@
           </div>
         `}
 
-        <div class="gs-split-scroll-body bracket-scrollbar p-3 bg-slate-50/70 flex-1">
+        <div class="gs-split-scroll-body bracket-scrollbar p-3 sm:p-4 bg-slate-50/70 flex-1">
           ${finalsInnerBodyHtml}
         </div>
       </div>
     `;
 
+    const panelsContainerClass = (isGroupsExpanded || isFinalsExpanded)
+      ? 'w-full block'
+      : 'grid grid-cols-1 xl:grid-cols-12 gap-3.5 items-stretch';
+
     bracketContent.innerHTML = `
       ${topControlsHtml}
-      <div class="grid grid-cols-1 xl:grid-cols-12 gap-3.5 items-stretch">
+      <div class="${panelsContainerClass}">
         ${leftGroupsHtml}
         ${rightFinalsHtml}
       </div>
     `;
 
-    // Gắn sự kiện đổi chế độ chia đôi / phóng rộng
+    // Gắn sự kiện đổi chế độ chia đôi / mở rộng
     bracketContent.querySelectorAll('.gs-split-mode-btn').forEach(btn => {
       btn.addEventListener('click', () => {
         splitLayoutMode = btn.getAttribute('data-split-mode');
@@ -13316,7 +13512,10 @@
         });
       });
 
-      requestAnimationFrame(() => drawV3SplitKnockoutSVG(document.getElementById('v3SplitKnockoutStage')));
+      requestAnimationFrame(() => {
+        drawV3SplitKnockoutSVG(document.getElementById('v3SplitKnockoutStage'));
+        requestAnimationFrame(() => drawV3SplitKnockoutSVG(document.getElementById('v3SplitKnockoutStage')));
+      });
     }
 
     if (gs.finalsRoundRobin) {
@@ -13399,9 +13598,13 @@
   };
 
   // Vẽ lại SVG khi resize cửa sổ ở chế độ Chia đôi 2 bên
-  window.addEventListener('resize', () => {
+  window.__nmqDrawStraightKnockoutFor = (el) => drawV3SplitKnockoutSVG(el);
+  window.__nmqRedrawV3KnockoutSVG = () => {
     const koStage = document.getElementById('v3SplitKnockoutStage');
     if (koStage) drawV3SplitKnockoutSVG(koStage);
+  };
+  window.addEventListener('resize', () => {
+    window.__nmqRedrawV3KnockoutSVG();
   });
 
   // -----------------------------------------------------------------------
@@ -13676,6 +13879,9 @@
     // Cập nhật lại đường nối SVG nhánh Vòng trong (nếu có) sau khi giãn full width
     requestAnimationFrame(() => {
       updateBracketConnectorLines();
+      if (typeof window.__nmqRedrawV3KnockoutSVG === 'function') {
+        window.__nmqRedrawV3KnockoutSVG();
+      }
     });
   };
 
