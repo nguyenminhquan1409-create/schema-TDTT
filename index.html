@@ -1295,6 +1295,22 @@
     let LOCAL_LOGO_CACHE_KEY = 'nmq_ws_v3_admin_logo';
     let ACTIVE_WORKSPACE_OWNER = 'admin';
 
+    function getBtcPublicLinkOwner() {
+      try {
+        const params = new URLSearchParams(window.location.search);
+        const isView = params.get('view') === '1' || params.get('public') === '1';
+        const rawOwner = String(params.get('owner') || '')
+          .trim()
+          .toLowerCase()
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .replace(/đ/g, 'd')
+          .replace(/[^a-z0-9_]/g, '');
+        if (isView && rawOwner) return rawOwner;
+      } catch (e) {}
+      return '';
+    }
+
     // Người xem dùng REST API (không giữ WebSocket). Polling có jitter + backoff để giảm dồn tải.
     const VIEWER_REST_POLL_INTERVAL_MS = 20000;
     let viewerPollIntervalId = null; // dùng setTimeout tuần hoàn
@@ -2047,41 +2063,31 @@
       const dot = document.getElementById('firebaseStatusDot');
       const text = document.getElementById('firebaseStatusText');
 
-      try {
-        const cachedStr = localStorage.getItem(LOCAL_CACHE_DATA_KEY);
-        if (cachedStr) {
-          const parsedCache = normalizeCategoriesData(JSON.parse(cachedStr));
-          if (parsedCache) {
-            categories = parsedCache;
-            syncUIFromActiveCategory();
-          }
+      const btcLinkOwnerInit = getBtcPublicLinkOwner();
+      const hasSavedAuthInit = Boolean(sessionStorage.getItem('nmq_v3_auth_user'));
+      const hasActiveTrialInit = (() => {
+        try {
+          const raw = sessionStorage.getItem('nmq_trial_session_v2');
+          if (!raw) return false;
+          const obj = JSON.parse(raw);
+          return Boolean(obj && obj.roomId && obj.expiresAt > Date.now());
+        } catch (e) { return false; }
+      })();
+
+      if (btcLinkOwnerInit) {
+        document.body.classList.add('nmq-btc-public-link-mode');
+      } else if (!hasSavedAuthInit && !hasActiveTrialInit) {
+        // Chưa đăng nhập & không có Link Xem của BTC -> KHÔNG tải trước giải của Admin
+        document.body.classList.add('nmq-auth-locked');
+        if (IS_FIREBASE_CONFIGURED) {
+          try { firebase.database().goOffline(); } catch (e) {}
         }
-      } catch (e) {}
-
-      // Tải Logo qua REST API (không tốn kết nối)
-      const cachedLogo = localStorage.getItem(LOCAL_LOGO_CACHE_KEY);
-      if (cachedLogo) {
-        applyLogoToUI(cachedLogo);
-      } else {
-        fetchFirebaseRest('viho_logo_cache').then(logoData => {
-          if (logoData) {
-            try { localStorage.setItem(LOCAL_LOGO_CACHE_KEY, logoData); } catch (e) {}
-            applyLogoToUI(logoData);
-          }
-        }).catch(() => {});
       }
-
-      // Tải cấu hình mã PIN qua REST API
-      fetchFirebaseRest('viho_tournament_v1/pins').then(pinsData => {
-        if (pinsData) systemPins = { ...systemPins, ...pinsData };
-      }).catch(() => {});
-
-      configureConnectionByRole(false);
 
       let sleepTimer = null;
       document.addEventListener('visibilitychange', () => {
         if (currentRole === 'viewer') {
-          if (!document.hidden) syncViaRestApi(false);
+          if (!document.hidden && getBtcPublicLinkOwner()) syncViaRestApi(false);
           return;
         }
 
@@ -7846,7 +7852,7 @@
     portalHost.innerHTML = `
       <!-- CỔNG ĐĂNG NHẬP 2 CỘT PHỦ MỜ NỀN -->
       <div id="nmqLoginPortalModal" class="hidden fixed inset-0 z-[150] flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
-        <div class="nmq-portal-card rounded-2xl w-full max-w-[780px] text-white overflow-hidden my-auto relative">
+        <div class="nmq-portal-card rounded-2xl w-full max-w-[920px] text-white overflow-hidden my-auto relative">
           <button id="closeNmqPortalBtn" type="button" title="Đóng và xem trực tiếp" aria-label="Đóng khung đăng nhập"
             class="absolute top-3.5 right-3.5 z-50 w-9 h-9 rounded-xl bg-slate-900/90 hover:bg-red-600 text-slate-200 hover:text-white border border-cyan-400/40 hover:border-red-400 flex items-center justify-center text-base font-black shadow-lg transition-all cursor-pointer">
             ✕
@@ -7873,7 +7879,7 @@
                   <span>PHÒNG DÙNG THỬ (5 PHÚT)</span>
                 </div>
                 <p class="text-[11px] text-slate-400 mt-1 mb-3.5 leading-relaxed">
-                  Trải nghiệm đầy đủ toàn bộ chức năng. Dữ liệu tự động xóa trắng sau khi hết giờ
+                  Trải nghiệm đầy đủ toàn bộ chức năng.<br />Dữ liệu tự động xóa trắng sau khi hết giờ.
                 </p>
               </div>
 
@@ -7921,7 +7927,7 @@
                   <span>ĐĂNG NHẬP HỆ THỐNG</span>
                 </div>
                 <p class="text-[11px] text-slate-400 mt-1 mb-3.5 leading-relaxed">
-                  Dành cho Quản trị viên &amp; Thư ký sân được cấp quyền
+                  Dành cho Quản trị viên &amp; Giáo viên được cấp quyền.
                 </p>
 
                 <div id="portalActiveSessionBar" class="hidden mb-3 p-2.5 rounded-lg bg-emerald-950/60 border border-emerald-500/40 flex items-center justify-between gap-2">
@@ -7973,10 +7979,10 @@
                   <span>ĐĂNG NHẬP</span>
                 </button>
 
-                <button id="portalViewerModeBtn" type="button"
-                  class="w-full py-1.5 px-3 rounded-lg bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white border border-slate-700/70 text-[11px] font-bold transition-colors cursor-pointer">
-                  👁️ Vào Chế Độ Xem Trực Tiếp (HLV - VĐV - Phụ huynh)
-                </button>
+                <div id="portalViewerModeBtn" aria-disabled="true"
+                  class="w-full py-2 px-2.5 rounded-lg bg-slate-800/60 text-slate-300 border border-slate-700/70 text-[11px] font-bold text-center leading-snug lg:whitespace-nowrap select-none cursor-default pointer-events-none">
+                  HLV - VĐV - Phụ huynh liên hệ BTC để nhận Link xem Trực Tiếp
+                </div>
               </div>
             </div>
           </div>
@@ -8001,10 +8007,6 @@
             <button id="trialExpiredReopenPortalBtn" type="button"
               class="flex-1 py-2.5 px-4 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-black text-xs uppercase cursor-pointer">
               Mở Bảng Đăng Nhập / Chọn Phòng
-            </button>
-            <button id="trialExpiredStayViewerBtn" type="button"
-              class="py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs border border-slate-700 cursor-pointer">
-              Về Chế Độ Xem
             </button>
           </div>
         </div>
@@ -8311,7 +8313,11 @@
       if (el) el.classList.add('hidden');
     });
 
-    configureConnectionByRole(false);
+    if (typeof window.__nmqLockUnauthenticatedScreen === 'function') {
+      window.__nmqLockUnauthenticatedScreen();
+    } else {
+      configureConnectionByRole(false);
+    }
     syncUIFromActiveCategory();
 
     const msgEl = document.getElementById('trialExpiredMessage');
@@ -8446,16 +8452,17 @@
     showToast('Đang ở Chế độ Xem Trực Tiếp (HLV - VĐV - Phụ huynh)');
   }
 
-  document.getElementById('portalViewerModeBtn').addEventListener('click', switchToViewerModeFromPortal);
+  // Thông báo #portalViewerModeBtn chỉ hiển thị hướng dẫn, không cho phép bấm
   document.getElementById('portalQuickLogoutBtn').addEventListener('click', switchToViewerModeFromPortal);
   document.getElementById('closeNmqPortalBtn').addEventListener('click', closeLoginPortalModal);
 
-  document.getElementById('trialExpiredReopenPortalBtn').addEventListener('click', () => {
-    document.getElementById('trialExpiredModal').classList.add('hidden');
-    openLoginPortalModal();
-  });
-  document.getElementById('trialExpiredStayViewerBtn').addEventListener('click', () => {
-    document.getElementById('trialExpiredModal').classList.add('hidden');
+  document.getElementById('trialExpiredReopenPortalBtn')?.addEventListener('click', () => {
+    document.getElementById('trialExpiredModal')?.classList.add('hidden');
+    if (typeof window.__nmqOpenV3Portal === 'function') {
+      window.__nmqOpenV3Portal();
+    } else {
+      openLoginPortalModal();
+    }
   });
 
   const oldAuthBtn = document.getElementById('openAuthModalBtn');
@@ -10734,27 +10741,25 @@
   // 13. KHỞI CHẠY KHI BẤM VÀO LINK: PHỤC HỒI PHÒNG DÙNG THỬ HOẶC MỞ Ô ĐĂNG NHẬP
   // -----------------------------------------------------------------------
   (function initEntryPortalOnLoad() {
-    const params = new URLSearchParams(window.location.search);
-    const isDirectPublicView = params.get('view') === '1' || params.get('public') === '1';
+    const isDirectPublicView = Boolean(getBtcPublicLinkOwner());
+    const hasSavedV3User = Boolean(sessionStorage.getItem('nmq_v3_auth_user'));
 
-    try {
-      const savedTrialRaw = sessionStorage.getItem(TRIAL_SESSION_KEY);
-      if (savedTrialRaw) {
-        const savedTrial = JSON.parse(savedTrialRaw);
-        if (savedTrial && savedTrial.roomId && savedTrial.expiresAt > Date.now()) {
-          enterTrialRoom(savedTrial.roomId, savedTrial);
-          return;
-        } else {
-          sessionStorage.removeItem(TRIAL_SESSION_KEY);
+    if (!isDirectPublicView && !hasSavedV3User) {
+      try {
+        const savedTrialRaw = sessionStorage.getItem(TRIAL_SESSION_KEY);
+        if (savedTrialRaw) {
+          const savedTrial = JSON.parse(savedTrialRaw);
+          if (savedTrial && savedTrial.roomId && savedTrial.expiresAt > Date.now()) {
+            enterTrialRoom(savedTrial.roomId, savedTrial);
+            return;
+          } else {
+            sessionStorage.removeItem(TRIAL_SESSION_KEY);
+          }
         }
-      }
-    } catch (e) {}
+      } catch (e) {}
+    }
 
     syncUIFromActiveCategory();
-
-    if (currentRole === 'viewer' && !isDirectPublicView) {
-      setTimeout(() => openLoginPortalModal(), 150);
-    }
   })();
 })();
 
@@ -11424,6 +11429,9 @@
     gv3:   { username: 'gv3',   displayName: 'Giáo viên 3',    password: '3333', role: 'teacher', active: true, version: 1 }
   };
 
+  const BTC_PUBLIC_LINK_OWNER = getBtcPublicLinkOwner();
+  const IS_BTC_PUBLIC_LINK_MODE = Boolean(BTC_PUBLIC_LINK_OWNER);
+
   let systemAccounts = loadAccountsLocal();
   let currentAuthUser = 'viewer'; // 'viewer' | 'admin' | '<teacherUsername>'
   let accountsRealtimeAttached = false;
@@ -11589,6 +11597,22 @@
         display: none !important;
       }
     }
+
+    /* Khóa sạch giao diện nền khi chưa đăng nhập & không có link xem của BTC */
+    body.nmq-auth-locked #topGlobalBar,
+    body.nmq-auth-locked #fixedTournamentHeaderBar,
+    body.nmq-auth-locked #workspaceTabsBar,
+    body.nmq-auth-locked #workspacePanelsContainer,
+    body.nmq-auth-locked #adminInspectBanner {
+      visibility: hidden !important;
+      pointer-events: none !important;
+      user-select: none !important;
+    }
+
+    /* Đang xem bằng Link của BTC (?view=1&owner=...) -> Ẩn hoàn toàn nút Đăng nhập */
+    body.nmq-btc-public-link-mode #openAuthModalBtn {
+      display: none !important;
+    }
   `;
   document.head.appendChild(v3Style);
 
@@ -11682,9 +11706,38 @@
     }
   }
 
+  function canDismissLoginPortal() {
+    if (IS_BTC_PUBLIC_LINK_MODE) return true;
+    return currentAuthUser !== 'viewer' || isInTrialRoomMode();
+  }
+  window.__nmqCanDismissLoginPortal = canDismissLoginPortal;
+
+  function lockUnauthenticatedWorkspace() {
+    Object.keys(pendingCatSaves).forEach(k => clearTimeout(pendingCatSaves[k]));
+    detachGranularRealtimeListeners();
+    clearInMemoryAvatars();
+    if (viewerPollIntervalId) {
+      clearTimeout(viewerPollIntervalId);
+      viewerPollIntervalId = null;
+    }
+    if (IS_FIREBASE_CONFIGURED) {
+      try { firebase.database().goOffline(); } catch (e) {}
+    }
+    ACTIVE_WORKSPACE_OWNER = '';
+    categories = [createNewCategory(1, 'Nội dung 1', 8, 'Sân 1', 'single')];
+    activeCategoryId = 1;
+    isSummaryView = false;
+    applyLogoToUI(null);
+    document.body.classList.add('nmq-auth-locked');
+    updateConnectionStatusDot();
+  }
+  window.__nmqLockUnauthenticatedScreen = lockUnauthenticatedWorkspace;
+
   // Ghi đè syncViaRestApi để luôn đọc đúng đường dẫn của ACTIVE_WORKSPACE_OWNER
   syncViaRestApi = async function(showNotification = false) {
     if (isInTrialRoomMode()) return true;
+    if (!IS_BTC_PUBLIC_LINK_MODE && currentAuthUser === 'viewer') return true;
+    if (!ACTIVE_WORKSPACE_OWNER) return true;
     if (!IS_FIREBASE_CONFIGURED) {
       updateConnectionStatusDot();
       return true;
@@ -11891,8 +11944,9 @@
       'confirmDeleteCatModal', 'backupModal'
     ].forEach(id => document.getElementById(id)?.classList.add('hidden'));
 
-    switchWorkspaceToOwner(ACTIVE_WORKSPACE_OWNER, { isViewerLink: true });
+    lockUnauthenticatedWorkspace();
     window.dispatchEvent(new CustomEvent('nmq-auth-changed', { detail: { user: 'viewer', role: 'viewer' } }));
+    openV3LoginPortal();
     showToast(reason || '🔒 Phiên đăng nhập đã hết hiệu lực hoặc bị quản trị viên thu hồi!', 'error');
   }
 
@@ -11980,12 +12034,20 @@
       if (authBtnText) authBtnText.textContent = 'Đăng xuất';
     } else {
       const ownerAcc = systemAccounts[ACTIVE_WORKSPACE_OWNER];
-      const ownerLabel = ownerAcc && ownerAcc.role === 'teacher' ? `XEM: ${ownerAcc.displayName}` : 'CHẾ ĐỘ XEM';
+      const ownerLabel = IS_BTC_PUBLIC_LINK_MODE
+        ? (ownerAcc && ownerAcc.role === 'teacher' ? `XEM: ${ownerAcc.displayName}` : 'XEM TRỰC TIẾP')
+        : 'CHƯA ĐĂNG NHẬP';
       if (roleBadge) {
         roleBadge.className = 'px-2.5 py-1 rounded-lg text-xs font-black uppercase tracking-wider bg-slate-800 text-slate-300 border border-slate-700 select-none';
         roleBadge.textContent = ownerLabel;
       }
       if (authBtnText) authBtnText.textContent = 'Đăng nhập';
+    }
+
+    const openAuthBtnEl = document.getElementById('openAuthModalBtn');
+    if (openAuthBtnEl) {
+      openAuthBtnEl.classList.toggle('hidden', IS_BTC_PUBLIC_LINK_MODE);
+      openAuthBtnEl.classList.toggle('inline-flex', !IS_BTC_PUBLIC_LINK_MODE);
     }
 
     if (openPinBtn) {
@@ -12044,7 +12106,7 @@
     if (portalPanels[1]) {
       const descP = portalPanels[1].querySelector('p');
       if (descP) {
-        descP.textContent = 'Dành cho Quản trị viên & Giáo viên được cấp quyền (dữ liệu giải đấu riêng biệt từng tài khoản)';
+        descP.textContent = 'Dành cho Quản trị viên & Giáo viên được cấp quyền.';
       }
       const pinLabel = document.getElementById('portalPinInput')?.closest('div')?.previousElementSibling;
       if (pinLabel) pinLabel.textContent = 'MẬT KHẨU';
@@ -12087,12 +12149,7 @@
       newQuickLogout.addEventListener('click', handleV3LogoutToViewer);
     }
 
-    const oldViewerBtn = document.getElementById('portalViewerModeBtn');
-    if (oldViewerBtn) {
-      const newViewerBtn = oldViewerBtn.cloneNode(true);
-      oldViewerBtn.parentNode.replaceChild(newViewerBtn, oldViewerBtn);
-      newViewerBtn.addEventListener('click', handleV3LogoutToViewer);
-    }
+    // Thông báo hướng dẫn cho HLV - VĐV - Phụ huynh (không gán sự kiện bấm)
 
     // Nâng cấp nút mở Portal trên Header (#openAuthModalBtn): nếu đang đăng nhập thực thì bấm sẽ Đăng xuất (hoặc mở portal)
     const oldOpenAuthBtn = document.getElementById('openAuthModalBtn');
@@ -12106,6 +12163,7 @@
   }
 
   function openV3LoginPortal() {
+    if (IS_BTC_PUBLIC_LINK_MODE) return;
     if (IS_FIREBASE_CONFIGURED) {
       fetchFirebaseRest(ACCOUNTS_FB_PATH).then(remoteAccs => {
         if (remoteAccs && typeof remoteAccs === 'object' && remoteAccs.admin) {
@@ -12140,9 +12198,17 @@
       if (activeBar) activeBar.classList.add('hidden');
     }
 
+    const closePortalBtn = document.getElementById('closeNmqPortalBtn');
+    if (closePortalBtn) {
+      const allowDismiss = canDismissLoginPortal();
+      closePortalBtn.classList.toggle('hidden', !allowDismiss);
+      closePortalBtn.classList.toggle('flex', allowDismiss);
+    }
+
     modal?.classList.remove('hidden');
     setTimeout(() => userInp?.focus(), 60);
   }
+  window.__nmqOpenV3Portal = openV3LoginPortal;
 
   async function handleV3PortalLogin() {
     const userInp = document.getElementById('portalUsernameInput');
@@ -12208,6 +12274,7 @@
     sessionStorage.setItem(AUTH_PASS_SESSION_KEY, enteredPass);
     sessionStorage.setItem(AUTH_VER_SESSION_KEY, String(account.version || 1));
 
+    document.body.classList.remove('nmq-auth-locked');
     document.getElementById('nmqLoginPortalModal')?.classList.add('hidden');
     attachAccountsRealtimeListener();
     switchWorkspaceToOwner(rawUsername, { isViewerLink: false });
@@ -12228,12 +12295,10 @@
     sessionStorage.removeItem(AUTH_PASS_SESSION_KEY);
     sessionStorage.removeItem(AUTH_VER_SESSION_KEY);
 
-    document.getElementById('nmqLoginPortalModal')?.classList.add('hidden');
-    const urlParams = new URLSearchParams(window.location.search);
-    const ownerFromUrl = sanitizeAccountKey(urlParams.get('owner') || '') || ACTIVE_WORKSPACE_OWNER || 'admin';
-    switchWorkspaceToOwner(ownerFromUrl, { isViewerLink: true });
+    lockUnauthenticatedWorkspace();
     window.dispatchEvent(new CustomEvent('nmq-auth-changed', { detail: { user: 'viewer', role: 'viewer' } }));
-    showToast('Đã chuyển sang Chế độ Xem Trực Tiếp!');
+    openV3LoginPortal();
+    showToast('Đã đăng xuất tài khoản!');
   }
 
   upgradeLoginPortalToUsernamePassword();
@@ -12245,6 +12310,7 @@
       sessionStorage.removeItem(AUTH_USER_SESSION_KEY);
       sessionStorage.removeItem(AUTH_PASS_SESSION_KEY);
       sessionStorage.removeItem(AUTH_VER_SESSION_KEY);
+      document.body.classList.remove('nmq-auth-locked');
       window.dispatchEvent(new CustomEvent('nmq-auth-changed', { detail: { user: 'viewer', role: 'trial' } }));
       applyLogoToUI(null);
       setTimeout(() => {
@@ -13352,29 +13418,32 @@
       } catch (e) {}
     }
 
-    const params = new URLSearchParams(window.location.search);
-    const isDirectPublicView = params.get('view') === '1' || params.get('public') === '1';
-    const urlOwner = sanitizeAccountKey(params.get('owner') || '');
+    // 1. Ưu tiên Link Xem Trực Tiếp của BTC (?view=1&owner=<tài_khoản>): chỉ xem đúng giải đó & ẩn nút Đăng nhập
+    if (IS_BTC_PUBLIC_LINK_MODE) {
+      if (typeof window.__nmqExitTrialRoom === 'function') {
+        window.__nmqExitTrialRoom();
+      }
+      sessionStorage.removeItem('nmq_trial_session_v2');
+      currentAuthUser = 'viewer';
+      currentRole = 'viewer';
+      sessionStorage.setItem('viho_role', 'viewer');
+      document.body.classList.add('nmq-btc-public-link-mode');
+      document.body.classList.remove('nmq-auth-locked');
+      document.getElementById('nmqLoginPortalModal')?.classList.add('hidden');
+      switchWorkspaceToOwner(BTC_PUBLIC_LINK_OWNER, { isViewerLink: true });
+      updateConnectionStatusDot();
+      return;
+    }
 
-    // Nếu đang trong Phòng Dùng Thử 5 phút thì giữ nguyên phiên phòng dùng thử
+    // 2. Nếu đang trong Phòng Dùng Thử 5 phút thì giữ nguyên phiên phòng dùng thử
     if (isInTrialRoomMode()) {
+      document.body.classList.remove('nmq-auth-locked');
       applyRolePermissionsUI();
       updateConnectionStatusDot();
       return;
     }
 
-    // Nếu là link chia sẻ xem giải đấu của một tài khoản (?view=1&owner=...)
-    if (isDirectPublicView) {
-      currentAuthUser = 'viewer';
-      currentRole = 'viewer';
-      sessionStorage.setItem('viho_role', 'viewer');
-      document.getElementById('nmqLoginPortalModal')?.classList.add('hidden');
-      switchWorkspaceToOwner(urlOwner || 'admin', { isViewerLink: true });
-      updateConnectionStatusDot();
-      return;
-    }
-
-    // Kiểm tra xem tab trình duyệt đã có tài khoản Giáo viên / Admin đăng nhập sẵn chưa
+    // 3. Kiểm tra xem tab trình duyệt đã có tài khoản Giáo viên / Admin đăng nhập sẵn chưa
     const savedUser = sanitizeAccountKey(sessionStorage.getItem(AUTH_USER_SESSION_KEY) || '');
     if (savedUser && systemAccounts[savedUser]) {
       currentAuthUser = savedUser;
@@ -13382,6 +13451,7 @@
         const acc = systemAccounts[savedUser];
         currentRole = acc.role === 'admin' ? 'admin' : `teacher_${savedUser}`;
         sessionStorage.setItem('viho_role', currentRole);
+        document.body.classList.remove('nmq-auth-locked');
         document.getElementById('nmqLoginPortalModal')?.classList.add('hidden');
         attachAccountsRealtimeListener();
         switchWorkspaceToOwner(savedUser, { isViewerLink: false });
@@ -13394,12 +13464,11 @@
       }
     }
 
-    // Chưa đăng nhập: nạp mặc định workspace (hoặc owner từ URL) và mở Cổng Đăng Nhập 2 cột
+    // 4. Chưa có Link Xem của BTC và chưa đăng nhập: KHÓA hoàn toàn, KHÔNG tải giải Admin, bắt buộc mở Cổng Đăng Nhập
     currentAuthUser = 'viewer';
     currentRole = 'viewer';
-    switchWorkspaceToOwner(urlOwner || 'admin', { isViewerLink: true });
-    updateConnectionStatusDot();
-    setTimeout(() => openV3LoginPortal(), 180);
+    lockUnauthenticatedWorkspace();
+    openV3LoginPortal();
   })();
 
   window.__nmqV3Bridge = {
@@ -14416,14 +14485,12 @@
       transform: translateY(-1px);
     }
     #nmqLoginPortalModal #portalViewerModeBtn {
-      background: rgba(8, 28, 44, 0.78) !important;
-      border-color: rgba(29, 218, 248, 0.32) !important;
+      background: rgba(8, 28, 44, 0.65) !important;
+      border-color: rgba(29, 218, 248, 0.28) !important;
       color: #bae6fd !important;
-    }
-    #nmqLoginPortalModal #portalViewerModeBtn:hover {
-      background: rgba(14, 44, 66, 0.92) !important;
-      border-color: rgba(29, 218, 248, 0.7) !important;
-      color: #ffffff !important;
+      cursor: default !important;
+      pointer-events: none !important;
+      user-select: none !important;
     }
     #nmqLoginPortalModal .nmq-portal-footer {
       background: linear-gradient(90deg, rgba(6, 24, 38, 0.95) 0%, rgba(15, 24, 40, 0.95) 50%, rgba(42, 18, 9, 0.95) 100%) !important;
@@ -14637,29 +14704,29 @@
     if (centerBox) centerBox.classList.add('md-center-score-box');
   }
 
-  // Sửa dứt điểm nút ✕ ở Khung Đăng Nhập + cho phép bấm ra ngoài nền mờ hoặc nhấn phím ESC để tắt
+  // Khóa tuyệt đối việc bấm ra ngoài vùng đăng nhập; nút ✕ và phím ESC chỉ hoạt động khi đã đăng nhập hoặc đang ở Phòng Dùng Thử
   const portalModalEl = document.getElementById('nmqLoginPortalModal');
   const closePortalBtnEl = document.getElementById('closeNmqPortalBtn');
-  function forceCloseLoginPortal(e) {
+  function tryCloseLoginPortalIfAllowed(e) {
     if (e) {
       e.preventDefault();
       e.stopPropagation();
     }
+    const canDismiss = typeof window.__nmqCanDismissLoginPortal === 'function'
+      ? window.__nmqCanDismissLoginPortal()
+      : false;
+    if (!canDismiss) return;
     if (portalModalEl) portalModalEl.classList.add('hidden');
   }
   if (closePortalBtnEl) {
     const freshCloseBtn = closePortalBtnEl.cloneNode(true);
     closePortalBtnEl.parentNode.replaceChild(freshCloseBtn, closePortalBtnEl);
-    freshCloseBtn.addEventListener('click', forceCloseLoginPortal);
+    freshCloseBtn.addEventListener('click', tryCloseLoginPortalIfAllowed);
   }
-  if (portalModalEl) {
-    portalModalEl.addEventListener('click', (e) => {
-      if (e.target === portalModalEl) forceCloseLoginPortal(e);
-    });
-  }
+  // Không gắn sự kiện đóng modal khi bấm ra vùng mờ bên ngoài khung đăng nhập
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && portalModalEl && !portalModalEl.classList.contains('hidden')) {
-      forceCloseLoginPortal();
+      tryCloseLoginPortalIfAllowed(e);
     }
   });
 
